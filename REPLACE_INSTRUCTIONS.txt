@@ -1,0 +1,19 @@
+Heshmat window resize fix
+
+1. Close Heshmat. Back up main.py and ui\index.html.
+2. Extract this ZIP over the Heshmat folder:
+   REPLACE  main.py
+   REPLACE  ui\index.html
+   ADD      window_resize.py
+   ADD      ui\resize.js
+   ADD      tests\test_window_resize.py   (optional)
+3. Start with START_HESHMAT.bat.
+
+Rollback: restore the two backups; delete the three added files.
+
+Windows check (NOT yet performed):
+[ ] drag each of the 4 edges and 4 corners
+[ ] shrink fully: stops at the minimum, opposite side does not move
+[ ] drag the title bar; minimize, maximize, restore, close
+[ ] maximized: no resize cursors
+[ ] repeat at your display scaling and on a second monitor, if any

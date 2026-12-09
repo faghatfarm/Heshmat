@@ -1,0 +1,25 @@
+HESHMAT STAGE 0 - AUTOMATED CHECK RESULTS
+
+PASSED:
+- Python syntax compilation: backend.py, main.py
+- JavaScript syntax check: ui/app.js (Node.js --check)
+- HTML/UI binding audit: 50 unique element IDs; no missing JS ID references
+- 7 backend unit tests:
+  1. Heshbil library is read without modifying its source JSON.
+  2. Heshmat reading progress is written only to Heshmat state.
+  3. Real PDF page rendering returns an image and extracted page text.
+  4. New PDF imports are written only to Heshmat's own library.
+  5. Portrait two-column native PDF text keeps the left column before the right column.
+  6. Wide two-page spread extraction reads the entire left page before the right page, even when the right page begins much higher on the sheet.
+  7. A portrait page with an imperfect embedded text layer stays on the normal block path; its original text is not silently rewritten.
+
+NOT TESTED:
+- Real Windows GUI / WebView2 launch and frameless window behavior
+- Actual user Heshbil folder and its library contents
+- Tesseract/PaddleOCR execution
+- Edge/Kokoro narration and audio output
+- OCR reading order for two-column books
+- The synthetic native-text layout tests are not a substitute for testing the user's real two-column PDF on Windows.
+- Bookmarks, highlights, notes, search, EPUB pagination fidelity
+
+Do not treat this stage as a feature-complete reader. The Windows GUI must be tested on the user's PC before the shell is approved.
