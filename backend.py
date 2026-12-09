@@ -19,7 +19,7 @@ import pymupdf as fitz
 from pdf_service import PdfDocumentService
 
 APP_NAME = "Heshmat"
-APP_VERSION = "0.2.0-stage1"
+APP_VERSION = "0.2.0-stage1-GITHUB-TEST"
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".docx", ".epub"}
 
 
