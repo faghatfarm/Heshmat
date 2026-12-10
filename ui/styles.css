@@ -258,3 +258,40 @@
 #library .content::-webkit-scrollbar-corner{
   background:transparent;
 }
+/* Heshmat Reading — balanced decorative frame
+   Append these rules to the END of ui/styles.css. */
+.canvasarea{
+  padding:12px 14px 14px;
+}
+.paper{
+  width:min(940px,100%);
+  height:min(700px,calc(100% - 8px));
+  min-width:0;
+  min-height:320px;
+  padding:12px 14px;
+  border:1px solid #e3d9cb;
+  border-radius:4px;
+  box-shadow:0 6px 16px rgba(55,43,27,.075);
+}
+.paperhead{
+  padding-bottom:6px;
+}
+.papercontent{
+  padding-top:8px;
+}
+.paperfoot{
+  padding-top:6px;
+}
+@media(max-width:1100px){
+  .canvasarea{
+    padding:10px;
+  }
+  .paper{
+    width:100%;
+    height:calc(100% - 6px);
+    padding:10px 12px;
+  }
+  .papercontent{
+    padding-top:8px;
+  }
+}
