@@ -1,4 +1,3 @@
-
 from pathlib import Path
 import sys
 
@@ -8,10 +7,11 @@ import window_chrome
 import window_resize
 
 from backend import APP_NAME, APP_VERSION, HeshmatApi, HeshmatBackend
+from bookmark_backend import BookmarkApiMixin
 
 
-class WindowApi(HeshmatApi):
-    """Adds frameless-window behaviour (resize, native drag/Snap, real maximize) to the existing API."""
+class WindowApi(BookmarkApiMixin, HeshmatApi):
+    """Adds frameless-window behaviour and bookmark API to the existing API."""
 
     def start_resize(self, edge):
         return window_resize.start_resize(self._window, edge)
@@ -53,6 +53,8 @@ def main():
         resizable=True,
     )
     api._window = window
+    bookmark_script = (root / "ui" / "bookmarks.js").read_text(encoding="utf-8")
+    window.events.loaded += lambda: window.evaluate_js(bookmark_script)
     try:
         webview.start(debug="--debug" in sys.argv)
     finally:
