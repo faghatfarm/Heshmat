@@ -5,6 +5,7 @@ The shared Heshbil library is only read and is never modified.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import uuid
 from typing import Any
 
@@ -31,7 +32,6 @@ class BookmarkApiMixin:
         return [item for item in entries if isinstance(item, dict)]
 
     def get_bookmark_context(self) -> dict[str, Any]:
-        """Return the currently open book and its persisted zero-based page."""
         with self._backend._lock:
             book_id = self._backend._open_book_id
             book = self._backend._open_book
@@ -69,9 +69,7 @@ class BookmarkApiMixin:
         page_count = int(book.get("page_count") or 0)
         if page_number < 0 or (page_count and page_number >= page_count):
             return {"ok": False, "error": "The bookmark page is outside this book."}
-        label = str(title or f"Page {page_number + 1}").strip()[:120]
-        if not label:
-            label = f"Page {page_number + 1}"
+        label = str(title or f"Page {page_number + 1}").strip()[:120] or f"Page {page_number + 1}"
         key = str(book_id)
         with self._backend._lock:
             state = self._backend._read_state()
@@ -79,15 +77,20 @@ class BookmarkApiMixin:
             existing = next((item for item in entries if int(item.get("page", -1)) == page_number), None)
             if existing:
                 return {"ok": True, "created": False, "bookmark": dict(existing)}
-            item = {"id": uuid.uuid4().hex, "page": page_number, "title": label, "description": ""}
+            item = {
+                "id": uuid.uuid4().hex,
+                "page": page_number,
+                "title": label,
+                "description": "",
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
             entries.append(item)
             state.setdefault("bookmarks", {})[key] = entries
             self._backend._write_state(state)
             return {"ok": True, "created": True, "bookmark": dict(item)}
 
     def remove_bookmark(self, book_id: str, bookmark_id: str) -> dict[str, Any]:
-        book = self._bookmark_book(book_id)
-        if not book:
+        if not self._bookmark_book(book_id):
             return {"ok": False, "error": "This book is not in the library."}
         key, target = str(book_id), str(bookmark_id or "")
         with self._backend._lock:
@@ -101,8 +104,7 @@ class BookmarkApiMixin:
             return {"ok": True}
 
     def rename_bookmark(self, book_id: str, bookmark_id: str, title: str) -> dict[str, Any]:
-        book = self._bookmark_book(book_id)
-        if not book:
+        if not self._bookmark_book(book_id):
             return {"ok": False, "error": "This book is not in the library."}
         label = str(title or "").strip()[:120]
         if not label:
@@ -120,9 +122,7 @@ class BookmarkApiMixin:
             return {"ok": True, "bookmark": dict(item)}
 
     def update_bookmark_description(self, book_id: str, bookmark_id: str, description: str) -> dict[str, Any]:
-        """Save an optional user-written description for a bookmark."""
-        book = self._bookmark_book(book_id)
-        if not book:
+        if not self._bookmark_book(book_id):
             return {"ok": False, "error": "This book is not in the library."}
         value = str(description or "").strip()[:1000]
         key, target = str(book_id), str(bookmark_id or "")
