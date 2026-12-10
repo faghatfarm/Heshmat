@@ -14,8 +14,9 @@
   style.textContent = `
     #bookmarkToggle{height:32px;width:34px;min-width:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s,border-color .15s,box-shadow .15s}
     #bookmarkToggle:hover{background:var(--green2);color:var(--green);border-color:var(--line2)}
-    #bookmarkToggle.is-bookmarked{color:var(--green3,var(--green));background:var(--green2);border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
-    #bookmarkToggle.is-bookmarked svg{fill:currentColor;fill-opacity:.28;stroke-width:2.1}
+    #bookmarkToggle.is-bookmarked{color:var(--green3,var(--green)); background:color-mix(in srgb,var(--green2) 75%,transparent); border-color:color-mix(in srgb,var(--green) 45%,var(--line)); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--green) 30%,transparent);
+}
+    #bookmarkToggle.is-bookmarked svg{fill:currentColor;fill-opacity:.28;stroke-width:1.5}
     #bookmarkToggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
     .bookmark-panel{padding-top:2px}.bookmark-panel[hidden],.bookmark-panel .bookmark-empty[hidden]{display:none!important}
     .bookmark-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;color:var(--ink);font-size:11px;font-weight:600}
@@ -49,9 +50,9 @@
     .bookmark-editor-actions button.primary{background:var(--green2);border-color:var(--line2);color:var(--green)}
     .bookmark-empty{padding:24px 12px;text-align:center;border:1px dashed var(--line2);border-radius:6px;color:var(--muted);font-size:10px;line-height:1.6}
     .bookmark-hint{margin:0 0 12px;color:var(--muted);font-size:9px;line-height:1.5}
-    .darkmode #bookmarkToggle.is-bookmarked{color:#8bd1ad;background:#254b3b;border-color:#72c99c;box-shadow:inset 0 0 0 1px #72c99c}
+    .darkmode #bookmarkToggle.is-bookmarked{color:#8bd1ad; background:rgba(37,75,59,0.65); border-color:rgba(114,201,156,0.45); box-shadow:inset 0 0 0 1px rgba(114,201,156,0.30);}
     .darkmode .bookmark-row.is-current{background:#294b3d;border-color:#72c99c}
-    .sepiaMode #bookmarkToggle.is-bookmarked{color:#fff2dc;background:#76542f;border-color:#654522;box-shadow:inset 0 0 0 1px #654522}
+    .sepiaMode #bookmarkToggle.is-bookmarked{color:#fff2dc; background:rgba(118,84,47,0.88); border-color:rgba(101,69,34,0.75); box-shadow:inset 0 0 0 1px rgba(101,69,34,0.55);}}
     .sepiaMode #bookmarkToggle.is-bookmarked svg{fill:#fff2dc;stroke:#fff2dc}
     .sepiaMode .bookmark-row.is-current{background:#e2cba8;border-color:#96734b;box-shadow:inset 3px 0 0 #76542f}
     .sepiaMode .bookmark-row.is-current .bookmark-mark{color:#76542f}
