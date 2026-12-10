@@ -52,7 +52,7 @@
     .bookmark-hint{margin:0 0 12px;color:var(--muted);font-size:9px;line-height:1.5}
     .darkmode #bookmarkToggle.is-bookmarked{color:#8bd1ad; background:rgba(37,75,59,0.65); border-color:rgba(114,201,156,0.45); box-shadow:inset 0 0 0 1px rgba(114,201,156,0.30);}
     .darkmode .bookmark-row.is-current{background:#294b3d;border-color:#72c99c}
-    .sepiaMode #bookmarkToggle.is-bookmarked{color:#fff2dc; background:rgba(118,84,47,0.88); border-color:rgba(101,69,34,0.75); box-shadow:inset 0 0 0 1px rgba(101,69,34,0.55);}}
+    .sepiaMode #bookmarkToggle.is-bookmarked{color:#fff2dc; background:rgba(118,84,47,0.79); border-color:rgba(101,69,34,0.75); box-shadow:inset 0 0 0 1px rgba(101,69,34,0.55);}}
     .sepiaMode #bookmarkToggle.is-bookmarked svg{fill:#fff2dc;stroke:#fff2dc}
     .sepiaMode .bookmark-row.is-current{background:#e2cba8;border-color:#96734b;box-shadow:inset 3px 0 0 #76542f}
     .sepiaMode .bookmark-row.is-current .bookmark-mark{color:#76542f}
