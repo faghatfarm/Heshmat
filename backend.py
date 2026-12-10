@@ -425,6 +425,37 @@ class HeshmatBackend:
             return {"ok": True, "page": page_number, "page_count": len(self._text_pages),
                     "text": self._text_pages[page_number], "source": "Text file"}
 
+    def get_page_thumbnails(self, start: int = 0, count: int = 12) -> dict[str, Any]:
+        """Render a small, bounded batch of thumbnails without changing reading progress."""
+        with self._lock:
+            if not self._open_book or not self._pdf_service.is_open:
+                return {"ok": False, "error": "Page thumbnails are available for open PDF books only."}
+            pdf_path = self._pdf_service.path
+            if not pdf_path:
+                return {"ok": False, "error": "The open PDF path is unavailable."}
+            try:
+                first = max(0, int(start))
+                batch_size = max(1, min(16, int(count)))
+                pages: list[dict[str, Any]] = []
+                with fitz.open(str(pdf_path)) as document:
+                    if getattr(document, "needs_pass", False):
+                        return {"ok": False, "error": "This PDF is password protected."}
+                    total = document.page_count
+                    first = min(first, max(0, total - 1))
+                    last = min(total, first + batch_size)
+                    for index in range(first, last):
+                        page = document.load_page(index)
+                        longest = max(float(page.rect.width), float(page.rect.height)) or 1.0
+                        scale = max(0.18, min(0.48, 180.0 / longest))
+                        pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                        image = base64.b64encode(pixmap.tobytes("png")).decode("ascii")
+                        pages.append({"page": index, "image": image})
+                return {"ok": True, "page_count": total, "pages": pages,
+                        "start": first, "next": last if last < total else None,
+                        "previous": max(0, first - batch_size) if first > 0 else None}
+            except Exception as exc:
+                return {"ok": False, "error": f"Could not render page thumbnails: {exc}"}
+
     def set_page(self, page_number: int) -> dict[str, Any]:
         with self._lock:
             if not self._open_book_id or not self._open_book:
@@ -475,6 +506,7 @@ class HeshmatApi:
     def open_book(self, book_id): return self._backend.open_book(book_id)
     def get_cover(self, book_id): return self._backend.get_cover(book_id)
     def set_page(self, page): return self._backend.set_page(page)
+    def get_page_thumbnails(self, start=0, count=12): return self._backend.get_page_thumbnails(start, count)
     def get_settings(self): return self._backend.get_settings()
     def save_setting(self, key, value): return self._backend.save_setting(key, value)
     def minimize_window(self):
