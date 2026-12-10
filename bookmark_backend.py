@@ -45,13 +45,7 @@ class BookmarkApiMixin:
                 page = max(0, int(page))
             except (TypeError, ValueError):
                 page = 0
-            return {
-                "ok": True,
-                "book_id": str(book_id),
-                "book_title": str(book.get("title") or "Untitled"),
-                "page": page,
-                "page_count": int(book.get("page_count") or 0),
-            }
+            return {"ok": True, "book_id": str(book_id), "book_title": str(book.get("title") or "Untitled"), "page": page, "page_count": int(book.get("page_count") or 0)}
 
     def get_bookmarks(self, book_id: str) -> dict[str, Any]:
         book = self._bookmark_book(book_id)
@@ -62,12 +56,7 @@ class BookmarkApiMixin:
             state = self._backend._read_state()
             entries = self._bookmark_list(state, key)
             entries.sort(key=lambda item: (int(item.get("page", 0)), str(item.get("title", "")).casefold()))
-            return {
-                "ok": True,
-                "book_id": key,
-                "book_title": str(book.get("title") or "Untitled"),
-                "bookmarks": [dict(item) for item in entries],
-            }
+            return {"ok": True, "book_id": key, "book_title": str(book.get("title") or "Untitled"), "bookmarks": [dict(item) for item in entries]}
 
     def add_bookmark(self, book_id: str, page: int, title: str | None = None) -> dict[str, Any]:
         book = self._bookmark_book(book_id)
@@ -90,7 +79,7 @@ class BookmarkApiMixin:
             existing = next((item for item in entries if int(item.get("page", -1)) == page_number), None)
             if existing:
                 return {"ok": True, "created": False, "bookmark": dict(existing)}
-            item = {"id": uuid.uuid4().hex, "page": page_number, "title": label}
+            item = {"id": uuid.uuid4().hex, "page": page_number, "title": label, "description": ""}
             entries.append(item)
             state.setdefault("bookmarks", {})[key] = entries
             self._backend._write_state(state)
@@ -126,6 +115,24 @@ class BookmarkApiMixin:
             if not item:
                 return {"ok": False, "error": "Bookmark not found."}
             item["title"] = label
+            state.setdefault("bookmarks", {})[key] = entries
+            self._backend._write_state(state)
+            return {"ok": True, "bookmark": dict(item)}
+
+    def update_bookmark_description(self, book_id: str, bookmark_id: str, description: str) -> dict[str, Any]:
+        """Save an optional user-written description for a bookmark."""
+        book = self._bookmark_book(book_id)
+        if not book:
+            return {"ok": False, "error": "This book is not in the library."}
+        value = str(description or "").strip()[:1000]
+        key, target = str(book_id), str(bookmark_id or "")
+        with self._backend._lock:
+            state = self._backend._read_state()
+            entries = self._bookmark_list(state, key)
+            item = next((entry for entry in entries if str(entry.get("id", "")) == target), None)
+            if not item:
+                return {"ok": False, "error": "Bookmark not found."}
+            item["description"] = value
             state.setdefault("bookmarks", {})[key] = entries
             self._backend._write_state(state)
             return {"ok": True, "bookmark": dict(item)}

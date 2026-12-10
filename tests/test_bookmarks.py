@@ -79,6 +79,29 @@ class BookmarkTests(unittest.TestCase):
         self.assertTrue(removed["ok"])
         self.assertEqual(self.api.get_bookmarks("book-a")["bookmarks"], [])
 
+    def test_description_is_saved_and_persists_per_book(self):
+        added = self.api.add_bookmark("book-a", 4)
+        bookmark_id = added["bookmark"]["id"]
+        saved = self.api.update_bookmark_description("book-a", bookmark_id, "Remember this argument.")
+        self.assertTrue(saved["ok"])
+        loaded = self.api.get_bookmarks("book-a")["bookmarks"][0]
+        self.assertEqual(loaded["description"], "Remember this argument.")
+        self.assertEqual(self.api.get_bookmarks("book-b")["bookmarks"], [])
+
+    def test_description_can_be_cleared_and_is_limited_to_1000_chars(self):
+        added = self.api.add_bookmark("book-a", 5)
+        bookmark_id = added["bookmark"]["id"]
+        long_text = "x" * 1200
+        saved = self.api.update_bookmark_description("book-a", bookmark_id, long_text)
+        self.assertEqual(len(saved["bookmark"]["description"]), 1000)
+        cleared = self.api.update_bookmark_description("book-a", bookmark_id, "  ")
+        self.assertTrue(cleared["ok"])
+        self.assertEqual(cleared["bookmark"]["description"], "")
+
+    def test_description_rejects_unknown_bookmark_or_book(self):
+        self.assertFalse(self.api.update_bookmark_description("missing", "x", "text")["ok"])
+        self.assertFalse(self.api.update_bookmark_description("book-a", "missing", "text")["ok"])
+
     def test_rejects_invalid_book_page_and_empty_title(self):
         self.assertFalse(self.api.add_bookmark("missing", 0)["ok"])
         self.assertFalse(self.api.add_bookmark("book-a", 12)["ok"])

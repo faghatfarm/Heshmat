@@ -10,30 +10,37 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    #bookmarkToggle{height:32px;min-width:34px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font:11px 'Segoe UI',Arial,sans-serif;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+    #bookmarkToggle{height:32px;width:34px;min-width:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s,border-color .15s}
     #bookmarkToggle:hover{background:var(--green2);color:var(--green);border-color:var(--line2)}
     #bookmarkToggle.is-bookmarked{color:var(--green);background:var(--green2)}
-    #bookmarkToggle svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+    #bookmarkToggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
     .bookmark-panel{padding-top:2px}
     .bookmark-panel[hidden],.bookmark-panel .bookmark-empty[hidden]{display:none!important}
     .bookmark-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px;color:var(--ink);font-size:11px;font-weight:600}
     .bookmark-count{font-size:9px;color:var(--muted);font-weight:400}
     .bookmark-list{display:flex;flex-direction:column;gap:6px}
-    .bookmark-row{display:flex;align-items:center;gap:7px;padding:9px 7px;border:1px solid var(--line);border-radius:6px;background:var(--panel);min-width:0}
+    .bookmark-row{display:flex;align-items:flex-start;gap:7px;padding:9px 7px;border:1px solid var(--line);border-radius:6px;background:var(--panel);min-width:0;flex-wrap:wrap}
     .bookmark-open{display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
     .bookmark-open:hover .bookmark-name{color:var(--green)}
     .bookmark-mark{width:14px;height:17px;flex:0 0 14px;margin-top:1px;color:var(--green)}
     .bookmark-mark svg{width:14px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-    .bookmark-meta{min-width:0;display:block}
-    .bookmark-name{display:block;font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .bookmark-meta{min-width:0;display:block;flex:1}
+    .bookmark-name{display:block;font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text;border-radius:3px}
+    .bookmark-name:hover{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
+    .bookmark-rename-input{width:100%;min-width:0;box-sizing:border-box;padding:3px 5px;border:1px solid var(--line2);border-radius:4px;background:var(--panel);color:var(--ink);font:600 10px 'Segoe UI',Arial,sans-serif;outline:none}
     .bookmark-page{display:block;margin-top:3px;color:var(--muted);font-size:9px}
-    .bookmark-action{width:25px;height:25px;flex:0 0 25px;border:0;border-radius:4px;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
+    .bookmark-description{display:block;margin-top:5px;color:var(--muted);font-size:9px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+    .bookmark-action{width:25px;height:25px;flex:0 0 25px;border:0;border-radius:4px;background:transparent;color:var(--muted);font-size:13px;cursor:pointer}
     .bookmark-action:hover{background:var(--green2);color:var(--green)}
+    .bookmark-editor{display:flex;flex:0 0 100%;flex-direction:column;gap:6px;padding:3px 0 0 22px}
+    .bookmark-editor textarea{width:100%;min-height:54px;box-sizing:border-box;resize:vertical;padding:7px;border:1px solid var(--line2);border-radius:5px;background:var(--panel);color:var(--ink);font:10px 'Segoe UI',Arial,sans-serif;outline:none}
+    .bookmark-editor-actions{display:flex;justify-content:flex-end;gap:5px}
+    .bookmark-editor-actions button{padding:4px 9px;border:1px solid var(--line);border-radius:4px;background:transparent;color:var(--ink);font:9px 'Segoe UI',Arial,sans-serif;cursor:pointer}
+    .bookmark-editor-actions button.primary{background:var(--green2);border-color:var(--line2);color:var(--green)}
     .bookmark-empty{padding:24px 12px;text-align:center;border:1px dashed var(--line2);border-radius:6px;color:var(--muted);font-size:10px;line-height:1.6}
     .bookmark-hint{margin:0 0 12px;color:var(--muted);font-size:9px;line-height:1.5}
     .darkmode .bookmark-row{background:#252a2f}
     .sepiaMode .bookmark-row{background:#f7eddd}
-    @media(max-width:900px){#bookmarkToggle{font-size:0;min-width:32px;padding:0}}
   `;
   document.head.append(style);
 
@@ -67,7 +74,7 @@
     button.type = 'button';
     button.title = 'Add bookmark for this page';
     button.setAttribute('aria-label', button.title);
-    button.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h10v13l-5-3.2-5 3.2z"/></svg><span>Bookmark</span>';
+    button.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h10v13l-5-3.2-5 3.2z"/></svg>';
     button.addEventListener('click', toggleCurrentBookmark);
     const themeGroup = $('readerThemes');
     tools.insertBefore(button, themeGroup || tools.firstChild);
@@ -93,7 +100,7 @@
     marks.id = 'marksPanel';
     marks.className = 'bookmark-panel';
     marks.hidden = true;
-    marks.innerHTML = '<div class="bookmark-heading"><span>Bookmarks</span><span class="bookmark-count" id="bookmarkCount">0</span></div><p class="bookmark-hint">Saved pages in this book. Select a bookmark to return to its page.</p><div class="bookmark-list" id="bookmarkList"></div><div class="bookmark-empty" id="bookmarkEmpty">Open a book and add a bookmark to keep a page here.</div>';
+    marks.innerHTML = '<div class="bookmark-heading"><span>Marks</span><span class="bookmark-count" id="bookmarkCount">0</span></div><p class="bookmark-hint">Click a page name to rename it. Use the description icon to add an optional note.</p><div class="bookmark-list" id="bookmarkList"></div><div class="bookmark-empty" id="bookmarkEmpty">Open a book and add a bookmark to keep a page here.</div>';
     inner.append(marks);
 
     const notes = document.createElement('section');
@@ -111,17 +118,25 @@
     setSideTab('contents');
   }
 
-  function setSideTab(name) {
-    activeSideTab = name;
-    document.querySelectorAll('.sidepanel .tabs button[data-side-tab]').forEach((button) => {
-      const selected = button.dataset.sideTab === name;
-      button.classList.toggle('active', selected);
-      button.setAttribute('aria-selected', String(selected));
-    });
-    if ($('contentsPanel')) $('contentsPanel').hidden = name !== 'contents';
-    if ($('marksPanel')) $('marksPanel').hidden = name !== 'marks';
-    if ($('notesPanel')) $('notesPanel').hidden = name !== 'notes';
-    if (name === 'marks') loadBookmarks();
+  async function saveRename(item, input) {
+    const next = input.value.trim();
+    if (!next) { notify('Bookmark title cannot be empty.'); input.focus(); return; }
+    if (next === (item.title || `Page ${Number(item.page) + 1}`)) { await loadBookmarks(); return; }
+    try {
+      const result = await api('rename_bookmark', cachedBookId, item.id, next);
+      if (!result.ok) throw new Error(result.error || 'Could not rename bookmark.');
+      await loadBookmarks();
+      notify('Bookmark renamed.');
+    } catch (error) { notify(error.message || 'Could not rename bookmark.'); }
+  }
+
+  async function saveDescription(item, textarea) {
+    try {
+      const result = await api('update_bookmark_description', cachedBookId, item.id, textarea.value);
+      if (!result.ok) throw new Error(result.error || 'Could not save description.');
+      await loadBookmarks();
+      notify('Description saved.');
+    } catch (error) { notify(error.message || 'Could not save description.'); }
   }
 
   function renderBookmarks(items) {
@@ -146,10 +161,43 @@
       const title = document.createElement('span');
       title.className = 'bookmark-name';
       title.textContent = item.title || `Page ${Number(item.page) + 1}`;
+      title.title = 'Click to rename';
+      title.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (meta.querySelector('.bookmark-rename-input')) return;
+        const input = document.createElement('input');
+        input.className = 'bookmark-rename-input';
+        input.type = 'text';
+        input.maxLength = 120;
+        input.value = item.title || `Page ${Number(item.page) + 1}`;
+        input.setAttribute('aria-label', 'Bookmark name');
+        title.replaceWith(input);
+        input.addEventListener('click', (clickEvent) => clickEvent.stopPropagation());
+        input.focus();
+        input.select();
+        let committed = false;
+        const commit = async () => {
+          if (committed) return;
+          committed = true;
+          await saveRename(item, input);
+        };
+        input.addEventListener('keydown', (keyEvent) => {
+          if (keyEvent.key === 'Enter') { keyEvent.preventDefault(); input.blur(); }
+          if (keyEvent.key === 'Escape') { keyEvent.preventDefault(); committed = true; loadBookmarks(); }
+        });
+        input.addEventListener('blur', commit);
+      });
       const page = document.createElement('span');
       page.className = 'bookmark-page';
       page.textContent = `Page ${Number(item.page) + 1}`;
       meta.append(title, page);
+      if (item.description) {
+        const description = document.createElement('span');
+        description.className = 'bookmark-description';
+        description.textContent = item.description;
+        meta.append(description);
+      }
       open.append(icon, meta);
       open.addEventListener('click', async () => {
         try {
@@ -162,22 +210,38 @@
           }
         } catch (error) { notify(error.message || 'Could not open this page.'); }
       });
-      const rename = document.createElement('button');
-      rename.type = 'button';
-      rename.className = 'bookmark-action';
-      rename.title = 'Rename bookmark';
-      rename.setAttribute('aria-label', 'Rename bookmark');
-      rename.textContent = '✎';
-      rename.addEventListener('click', async () => {
-        const next = window.prompt('Bookmark title:', item.title || `Page ${Number(item.page) + 1}`);
-        if (next === null) return;
-        try {
-          const result = await api('rename_bookmark', cachedBookId, item.id, next);
-          if (!result.ok) throw new Error(result.error || 'Could not rename bookmark.');
-          await loadBookmarks();
-          notify('Bookmark renamed.');
-        } catch (error) { notify(error.message); }
+
+      const describe = document.createElement('button');
+      describe.type = 'button';
+      describe.className = 'bookmark-action';
+      describe.title = 'Add or edit description';
+      describe.setAttribute('aria-label', 'Add or edit description');
+      describe.innerHTML = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9l-4.5 3v-3H4A1.5 1.5 0 0 1 2.5 13V6A1.5 1.5 0 0 1 4 4.5Z"/><path d="M6 8h8M6 11h6"/></svg>';
+      describe.addEventListener('click', () => {
+        if (row.querySelector('.bookmark-editor')) { row.querySelector('.bookmark-editor textarea')?.focus(); return; }
+        const editor = document.createElement('div');
+        editor.className = 'bookmark-editor';
+        const textarea = document.createElement('textarea');
+        textarea.maxLength = 1000;
+        textarea.placeholder = 'Write an optional description for this bookmark…';
+        textarea.value = item.description || '';
+        const actions = document.createElement('div');
+        actions.className = 'bookmark-editor-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Cancel';
+        cancel.addEventListener('click', () => editor.remove());
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.className = 'primary';
+        save.textContent = 'Save';
+        save.addEventListener('click', () => saveDescription(item, textarea));
+        actions.append(cancel, save);
+        editor.append(textarea, actions);
+        row.append(editor);
+        textarea.focus();
       });
+
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'bookmark-action';
@@ -193,9 +257,22 @@
           notify('Bookmark removed.');
         } catch (error) { notify(error.message); }
       });
-      row.append(open, rename, remove);
+      row.append(open, describe, remove);
       list.append(row);
     });
+  }
+
+  function setSideTab(name) {
+    activeSideTab = name;
+    document.querySelectorAll('.sidepanel .tabs button[data-side-tab]').forEach((button) => {
+      const selected = button.dataset.sideTab === name;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-selected', String(selected));
+    });
+    if ($('contentsPanel')) $('contentsPanel').hidden = name !== 'contents';
+    if ($('marksPanel')) $('marksPanel').hidden = name !== 'marks';
+    if ($('notesPanel')) $('notesPanel').hidden = name !== 'notes';
+    if (name === 'marks') loadBookmarks();
   }
 
   async function loadBookmarks() {
@@ -230,7 +307,8 @@
     if (!bookId) {
       button.disabled = true;
       button.classList.remove('is-bookmarked');
-      button.querySelector('span').textContent = 'Bookmark';
+      button.title = 'Add bookmark for this page';
+      button.setAttribute('aria-label', button.title);
       return;
     }
     button.disabled = false;
@@ -243,7 +321,6 @@
     }
     const exists = cachedBookmarks.some((item) => Number(item.page) === page);
     button.classList.toggle('is-bookmarked', exists);
-    button.querySelector('span').textContent = exists ? 'Bookmarked' : 'Bookmark';
     button.title = exists ? 'Remove bookmark for this page' : 'Add bookmark for this page';
     button.setAttribute('aria-label', button.title);
   }
