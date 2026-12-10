@@ -4,16 +4,35 @@ import sys
 
 import webview
 
+import window_chrome
 import window_resize
 
 from backend import APP_NAME, APP_VERSION, HeshmatApi, HeshmatBackend
 
 
 class WindowApi(HeshmatApi):
-    """Adds frameless-window resizing to the existing API."""
+    """Adds frameless-window behaviour (resize, native drag/Snap, real maximize) to the existing API."""
 
     def start_resize(self, edge):
         return window_resize.start_resize(self._window, edge)
+
+    def window_state(self):
+        """Real maximized state, read from Windows (also sets up the native frame behaviour)."""
+        state = window_chrome.window_state(self._window)
+        if state is None:
+            return {"ok": True, "native": False, "maximized": bool(self._maximized)}
+        return {"ok": True, **state}
+
+    def start_window_drag(self):
+        """Title-bar mouse press: let Windows run the drag, which is what makes Snap work."""
+        return {"ok": window_chrome.start_drag(self._window)}
+
+    def toggle_maximize(self):
+        maximized = window_chrome.toggle_maximize(self._window)
+        if maximized is None:
+            return super().toggle_maximize()  # native frame unavailable: previous behaviour
+        self._maximized = maximized
+        return {"ok": True, "maximized": maximized}
 
 
 def main():

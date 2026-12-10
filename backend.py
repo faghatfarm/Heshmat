@@ -5,6 +5,7 @@ This module deliberately does not import Heshbil's Tkinter application.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -16,10 +17,11 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf as fitz
+from book_covers import CoverStore
 from pdf_service import PdfDocumentService
 
 APP_NAME = "Heshmat"
-APP_VERSION = "0.2.0-stage1-GITHUB-TEST"
+APP_VERSION = "0.2.0-stage1"
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".docx", ".epub"}
 
 
@@ -63,6 +65,7 @@ class HeshmatBackend:
         self._library_snapshot_signature: tuple[Any, ...] | None = None
         self._library_snapshot: list[dict[str, Any]] | None = None
         self._pdf_service = PdfDocumentService()
+        self._covers = CoverStore(self.heshmat_data_dir / "covers", render_pdf=self._render_pdf_cover)
         self._open_book_id: str | None = None
         self._open_book: dict[str, Any] | None = None
         self._text_pages: list[str] = []
@@ -312,6 +315,50 @@ class HeshmatBackend:
                 return result
         return None
 
+    def get_cover(self, book_id: str) -> dict[str, Any]:
+        """Cover thumbnail of one library book as a data URI, or None if it has no cover.
+
+        Covers are built on first request and then read from <data dir>/covers, so
+        existing books need no re-import and the library files are never modified.
+        """
+        target = str(book_id)
+        book = next((item for item in self._get_library_snapshot() if item.get("id") == target), None)
+        if not book:
+            return {"ok": False, "error": "This book is not in the library."}
+        path_text = str(book.get("path") or "")
+        if not path_text:
+            return {"ok": True, "cover": None}
+        try:
+            data = self._covers.get(Path(path_text), canonical_path_key(path_text), self._recorded_cover(book))
+        except Exception:
+            data = None
+        if not data:
+            return {"ok": True, "cover": None}
+        return {"ok": True, "cover": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")}
+
+    @staticmethod
+    def _recorded_cover(book: dict[str, Any]) -> Path | None:
+        """A cover image file already recorded on the library entry itself, if there is one."""
+        for key in ("cover", "cover_path", "cover_image", "thumbnail"):
+            value = book.get(key)
+            if isinstance(value, str) and value.strip():
+                candidate = Path(value.strip()).expanduser()
+                if candidate.suffix.lower() in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"} and candidate.is_file():
+                    return candidate
+        return None
+
+    def _render_pdf_cover(self, path: Path) -> bytes | None:
+        """PNG of page 1, the cover page of a PDF book (None for encrypted/empty files)."""
+        with self._lock:  # PyMuPDF is not thread-safe: share the lock used for page rendering
+            with fitz.open(str(path)) as doc:
+                if getattr(doc, "needs_pass", False) or doc.page_count < 1:
+                    return None
+                page = doc.load_page(0)
+                longest = max(float(page.rect.width), float(page.rect.height)) or 1.0
+                scale = max(0.25, min(2.0, 720.0 / longest))
+                pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                return pixmap.tobytes("png")
+
     def open_book(self, book_id: str) -> dict[str, Any]:
         with self._lock:
             book = self._find_book(book_id)
@@ -426,6 +473,7 @@ class HeshmatApi:
     def get_library(self): return self._backend.get_library()
     def import_files(self): return self._backend.import_files()
     def open_book(self, book_id): return self._backend.open_book(book_id)
+    def get_cover(self, book_id): return self._backend.get_cover(book_id)
     def set_page(self, page): return self._backend.set_page(page)
     def get_settings(self): return self._backend.get_settings()
     def save_setting(self, key, value): return self._backend.save_setting(key, value)
