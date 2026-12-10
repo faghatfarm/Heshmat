@@ -212,3 +212,19 @@
 /* Heshmat 0.2.4 — maximize button reflects the real window state; title bar is a native drag area */
 .top{user-select:none}
 .window-controls #maximizeWindow.is-active{background:var(--green2);color:var(--green)}
+/* Heshmat 0.2.5 — small window-control and page-navigation color fixes
+   Append this block to the END of ui/styles.css.
+*/
+
+/* The maximize/restore control should look exactly like its neighboring
+   window controls in every theme, including when the window is maximized. */
+.window-controls #maximizeWindow.is-active {
+  background: transparent;
+  color: inherit;
+}
+
+/* In Dark Mode, keep the previous/next arrows' shape and layout unchanged;
+   only recolor them to the existing deep-green palette value. */
+.darkmode .playcontrols button {
+  color: var(--green3);
+}
