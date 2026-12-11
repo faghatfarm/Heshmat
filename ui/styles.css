@@ -297,3 +297,284 @@
 }
 
 button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:default}
+
+/* =========================================
+   HESHMAT - Narrator Reading Transport
+   ========================================= */
+
+/* Narrator information area */
+.narrator-dock {
+    display: flex;
+    align-items: center;
+    min-height: 76px;
+    padding: 10px 20px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    flex-shrink: 0;
+}
+
+.narrator-meta {
+    width: 100%;
+    max-width: 560px;
+    min-width: 0;
+}
+
+.narrator-meta .eyebrow {
+    font-size: 9px;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.narrator-meta .audio-title {
+    font-size: 15px;
+    margin: 3px 0;
+}
+
+.narrator-meta .muted {
+    font-size: 10px;
+    color: var(--muted);
+}
+
+.narrator-meta .audio-progress {
+    height: 3px;
+    margin-top: 7px;
+    background: var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.narrator-meta .audio-progress i {
+    display: block;
+    height: 100%;
+    background: var(--green);
+    border-radius: 4px;
+}
+
+
+/* Narrator controls in bottom transport */
+.narrator-transport {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.narrator-transport .tag {
+    font-size: 9px;
+    padding: 5px 7px;
+    white-space: nowrap;
+}
+
+/* Play button keeps original 44px size */
+.narrator-transport .play {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+}
+
+/* Stop button: circular and about 20% smaller */
+.stop-control {
+    width: 35px;
+    height: 35px;
+    border: 0;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--green);
+    color: white;
+    font-size: 13px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.stop-control:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+
+/* Volume icon */
+.volume-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.volume-trigger {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--panel);
+    color: var(--green);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+.volume-trigger svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+
+/* Hidden volume slider - appears on hover */
+.volume-popover {
+    position: absolute;
+    z-index: 20;
+    left: 50%;
+    bottom: calc(100% + 9px);
+    transform: translateX(-50%);
+
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    padding: 9px 11px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    box-shadow: var(--shadow);
+
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+
+    transition: opacity 0.14s ease, visibility 0.14s ease;
+}
+
+.volume-control:hover .volume-popover,
+.volume-control:focus-within .volume-popover {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.volume-popover .range {
+    width: 105px;
+    height: 4px;
+    accent-color: var(--green);
+}
+
+.volume-popover span {
+    min-width: 28px;
+    font-size: 10px;
+    color: var(--muted);
+}
+
+
+/* Page navigation spacing */
+.transport {
+    gap: 12px;
+}
+
+.playcontrols {
+    margin: 0 10px 0 2px;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+.playright {
+    gap: 6px;
+}
+
+
+/* Audio tab speed control */
+.audio-speed-setting {
+    max-width: 340px;
+    margin: 8px 0 4px;
+}
+
+.audio-speed-setting .range {
+    width: 100%;
+    accent-color: var(--green);
+}
+
+.speed-scale {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 10px;
+    margin-top: 4px;
+}
+
+#narratorSpeedValue {
+    font-size: 11px;
+    color: var(--green);
+    font-weight: 600;
+}
+
+
+/* Smaller window adjustments */
+@media (max-width: 1100px) {
+
+    .narrator-dock {
+        min-height: 66px;
+        padding: 8px 14px;
+    }
+
+    .transport {
+        gap: 7px;
+        padding: 0 12px;
+    }
+
+    .narrator-transport {
+        gap: 5px;
+    }
+
+    .narrator-transport .tag {
+        max-width: 76px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .playcontrols {
+        gap: 7px;
+        margin: 0 4px;
+    }
+
+    .playright {
+        gap: 4px;
+    }
+}
+
+/* =========================================
+   HESHMAT - Narrator Transport Alignment Fix
+   ========================================= */
+
+/* Center Narrator controls in the bottom transport */
+.transport .narrator-transport {
+    margin-left: auto;
+    margin-right: auto;
+    flex-shrink: 0;
+}
+
+/* Keep page navigation beside the Narrator controls */
+.transport .playcontrols {
+    margin: 0;
+    flex-shrink: 0;
+}
+
+/* Keep page number and Go at the right side */
+.transport .playright {
+    margin-left: 0;
+    flex-shrink: 0;
+}
+
+/* Keep the transport contents vertically centered */
+.transport {
+    align-items: center;
+}
+
+/* Hide the separate Narrator information box */
+.narrator-dock {
+    display: none !important;
+}
+
