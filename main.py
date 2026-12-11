@@ -8,9 +8,10 @@ import window_resize
 
 from backend import APP_NAME, APP_VERSION, HeshmatApi, HeshmatBackend
 from bookmark_backend import BookmarkApiMixin
+from narrator_service import NarratorApiMixin
 
 
-class WindowApi(BookmarkApiMixin, HeshmatApi):
+class WindowApi(NarratorApiMixin, BookmarkApiMixin, HeshmatApi):
     """Adds frameless-window behaviour and bookmark API to the existing API."""
 
     def start_resize(self, edge):
@@ -58,6 +59,7 @@ def main():
     try:
         webview.start(debug="--debug" in sys.argv)
     finally:
+        api.narrator_stop()
         backend.shutdown()
 
 

@@ -295,3 +295,5 @@
     padding-top:8px;
   }
 }
+
+button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:default}
