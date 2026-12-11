@@ -4,6 +4,31 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Heshmat</title>
 <link rel="stylesheet" href="styles.css">
+<style>
+/* Narrator controls relocated into the Reading workspace. */
+.narrator-dock{flex-shrink:0;display:grid;grid-template-columns:minmax(180px,1fr) auto minmax(300px,1.15fr);align-items:center;gap:18px;padding:10px 20px;border-top:1px solid var(--line);background:var(--panel);min-height:82px}
+.narrator-dock .narrator-meta{min-width:0}
+.narrator-dock .narrator-meta .eyebrow{margin-bottom:5px}
+.narrator-dock .audio-title{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.narrator-dock .muted{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.narrator-dock .audio-progress{margin:8px 0 0}
+.narrator-dock .narrator-actions{display:flex;align-items:center;gap:9px}
+.narrator-dock .play{width:38px;height:38px}
+.narrator-dock .narrator-settings{display:grid;grid-template-columns:1fr 1fr;gap:14px;min-width:0}
+.narrator-dock .settingrow{padding:4px 0;border:0;display:grid;grid-template-columns:auto minmax(55px,1fr) auto;gap:8px;font-size:10px}
+.narrator-dock .range{width:100%;min-width:55px}
+.narrator-dock .settingrow span{white-space:nowrap}
+.darkmode .narrator-dock{background:#22272c;color:var(--ink);border-color:var(--line)}
+.sepiaMode .narrator-dock{background:#e9ddc9;color:var(--ink);border-color:var(--line)}
+@media(max-width:1050px){
+  .narrator-dock{grid-template-columns:minmax(150px,1fr) auto;gap:10px}
+  .narrator-dock .narrator-settings{grid-column:1/-1;grid-template-columns:1fr 1fr}
+}
+@media(max-width:700px){
+  .narrator-dock{grid-template-columns:1fr auto;padding:8px 12px}
+  .narrator-dock .narrator-settings{grid-column:1/-1}
+}
+</style>
 </head>
 <body>
 <div class="app">
@@ -32,10 +57,27 @@
     <section class="page" id="reading">
       <div class="readinghead"><div><div class="readingtitle" id="readingTitle">No book open <span class="tag">—</span> <span class="tag green" id="sourceTag">Ready</span></div><div class="muted" id="readingSubtitle" style="margin-top:5px">Choose a book from Library</div></div><div class="readingtools"><div class="themegroup" id="readerThemes"><button class="sel" data-theme="light">Light</button><button data-theme="sepia">Sepia</button><button data-theme="dark">Dark</button></div><button class="theme-switch" id="applyThemeBtn" type="button" role="switch" aria-checked="false" aria-label="Apply reading theme to page" title="Apply reading theme to page"><span></span></button><button class="btn" id="zoomOut">−</button><button class="btn" id="zoomIn">＋</button></div></div>
       <div class="readbody"><div class="canvasarea" id="canvasArea"><div class="paper" id="paper"><div class="paperhead"><span id="paperHeader">HESHMAT READER</span></div><div class="papercontent" id="paperContent">Open a book from your library to start reading.</div><div class="paperfoot"><span id="paperAuthor"> </span></div></div><button class="zoomlabel" id="zoomLabel" type="button" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button></div><aside class="sidepanel"><div class="tabs"><button class="active">☷ Contents</button><button>♧ Marks</button><button>▤ Notes</button></div><div class="sideinner"><div class="toggleline">Reading tools <span class="tag">Stage 1</span></div><p class="muted">The reading workspace is being connected to the existing reader engines. This reader opens real books and renders PDF pages.</p><div class="sideitem">Native PDF display<div class="muted">Connected</div></div><div class="sideitem">Bookmarks & highlights<div class="muted">Integration pending</div></div><div class="sideitem">Table of contents<div class="muted">Integration pending</div></div></div></aside></div>
+      <div class="narrator-dock" aria-label="Narrator playback controls">
+        <div class="narrator-meta">
+          <div class="eyebrow">Now reading</div>
+          <div class="audio-title" id="audioBookTitle">No book selected</div>
+          <div class="muted" id="narratorInfo">Play starts from the page open in Reading.</div>
+          <div class="audio-progress"><i id="narratorProgress" style="width:0%"></i></div>
+        </div>
+        <div class="narrator-actions">
+          <span class="tag" id="narratorState">Ready</span>
+          <button type="button" class="play" id="narratorPlay" title="Play from the current page" aria-label="Play">▶</button>
+          <button type="button" class="btn" id="narratorStop" disabled>■ Stop</button>
+        </div>
+        <div class="narrator-settings">
+          <div class="settingrow">Speed <input class="range" id="narratorSpeed" type="range" min="50" max="200" step="5" value="100" aria-label="Playback speed"><span id="narratorSpeedValue">1.0×</span></div>
+          <div class="settingrow">Volume <input class="range" id="narratorVolume" type="range" min="0" max="100" value="80" aria-label="Volume"><span id="narratorVolumeValue">80%</span></div>
+        </div>
+      </div>
       <div class="transport"><div class="track" id="pageTrack"></div><div class="nowcover">H</div><div class="nowmeta"><strong id="transportTitle">Nothing playing</strong><small id="transportPage">Open a book to read</small></div><div class="playcontrols"><button id="prevPage" aria-label="Previous page">‹</button><button id="nextPage" aria-label="Next page">›</button></div><div class="playright"><span class="smallselect" id="pageCountLabel">Page — / —</span><input id="pageInput" class="pageinput" type="number" min="1" placeholder="Page"><button class="btn" id="goPage">Go</button></div></div>
     </section>
 
-    <section class="page" id="audio"><header class="pagehead"><div><h1>Voice & playback</h1><div class="sub">Narration and playback controls</div></div><div class="headright"><span class="tag" id="narratorState">Ready</span></div></header><div class="content"><div class="audio-layout"><div><div class="card"><div class="eyebrow">Now reading</div><div class="nowplaying"><div class="album">H</div><div style="flex:1"><div class="audio-title" id="audioBookTitle">No book selected</div><div class="muted" id="narratorInfo">Play starts from the page open in Reading.</div><div class="audio-progress"><i id="narratorProgress" style="width:0%"></i></div></div><button type="button" class="play" id="narratorPlay" title="Play from the current page" aria-label="Play">▶</button><button type="button" class="btn" id="narratorStop" disabled>■ Stop</button></div></div><div class="card mt"><h3>Playback</h3><div class="settingrow">Speed <input class="range" id="narratorSpeed" type="range" min="50" max="200" step="5" value="100" aria-label="Playback speed"><span id="narratorSpeedValue">1.0×</span></div><div class="settingrow">Volume <input class="range" id="narratorVolume" type="range" min="0" max="100" value="80" aria-label="Volume"><span id="narratorVolumeValue">80%</span></div></div></div><div class="card"><div class="sectionrow"><h3>Voice</h3><span class="count">Edge TTS · online</span></div><div class="voiceitem"><div><strong>English</strong><small>Guy · en-US-GuyNeural</small></div></div><div class="voiceitem"><div><strong>Persian</strong><small>Farid · fa-IR-FaridNeural</small></div></div><div class="footerhint">The voice follows the language of the text.</div></div></div></div></section>
+    <section class="page" id="audio"><header class="pagehead"><div><h1>Voice & playback</h1><div class="sub">Voice information</div></div></header><div class="content"><div class="card" style="max-width:520px"><div class="sectionrow"><h3>Voice</h3><span class="count">Edge TTS · online</span></div><div class="voiceitem"><div><strong>English</strong><small>Guy · en-US-GuyNeural</small></div></div><div class="voiceitem"><div><strong>Persian</strong><small>Farid · fa-IR-FaridNeural</small></div></div><div class="footerhint">The voice follows the language of the text.</div></div></div></section>
 
     <section class="page" id="ocr"><header class="pagehead"><div><h1>Text & OCR</h1><div class="sub">Native text, Tesseract and PaddleOCR</div></div><div class="headright"><span class="tag">Integration pending</span><button class="btn" disabled>＋ Run OCR</button><button class="btn" disabled>History</button></div></header><div class="content"><div class="ocr-layout"><div><div class="card"><div class="sectionrow"><h3>How this book is read</h3><span class="tag" id="ocrBookStatus">No book selected</span></div><div class="muted">This page will connect to Heshbil's existing native-text and OCR pipeline. The existing OCR engines and their page-level source labels must be preserved.</div><div class="modebar"><button class="modebtn active" disabled>Native</button><button class="modebtn" disabled>OCR</button></div><div class="muted">Two-column reading order is a required regression test before OCR integration is considered complete.</div></div><div class="card mt"><h3>Engines</h3><div class="enginegrid"><div class="engine"><strong>Tesseract</strong><div class="muted mt8">Existing engine · integration pending.</div><div class="tag mt12">Not connected</div></div><div class="engine"><strong>PaddleOCR</strong><div class="muted mt8">Existing optional engine · integration pending.</div><div class="tag mt12">Not connected</div></div></div></div><div class="card mt"><h3>Run OCR</h3><div class="muted">No OCR operation is started by this prototype. The next stage will connect cancellation, progress reporting and page-specific source tracking.</div></div></div><div class="card"><div class="sectionrow"><h3>Page text</h3><span class="tag">Preview</span></div><div class="empty small">Page-by-page OCR status will appear here after the real OCR controller is connected.</div></div></div></div></section>
 
