@@ -578,3 +578,115 @@ button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:defaul
     display: none !important;
 }
 
+
+
+/* =========================================================================
+   HESHMAT - Text & OCR, background OCR and Smart Pause
+   Colours come only from the theme variables (--panel, --ink, --muted, --line,
+   --line2, --green, --green2, --amber), so Light, Dark and Sepia follow
+   automatically. Existing .card / .btn / .tag / .engine / .modebtn / .range /
+   .theme-switch styles are reused, not replaced.
+   ========================================================================= */
+
+/* hidden must win over the display rules below */
+.ocr-confirm[hidden],.ocr-progress[hidden],.ocr-summary[hidden],.ocr-preview[hidden],
+.ocr-listhead[hidden],#ocr .btn[hidden],#paddleConfirm[hidden]{display:none}
+
+/* status tags */
+.tag.ok{background:var(--green2);border-color:var(--line2);color:var(--green)}
+.tag.warn{
+  background:color-mix(in srgb,var(--amber) 16%,var(--panel));
+  border-color:color-mix(in srgb,var(--amber) 55%,var(--line));
+  color:var(--ink);
+}
+
+/* Text & OCR page layout */
+.ocr-layout{align-items:start;height:auto}
+#ocr .btn:disabled,#ocr .modebtn:disabled,#smartPauseCard .btn:disabled{opacity:.5;cursor:not-allowed}
+.modebtn{cursor:pointer;font:inherit;font-size:10px;color:var(--ink)}
+.sepiaMode .modebtn{background:#f7eddd;border-color:var(--line)}
+.darkmode .modebtn{background:var(--panel);color:var(--ink);border-color:var(--line2)}
+.darkmode .modebtn.active{background:var(--green2);color:var(--green);border-color:var(--green)}
+
+/* engines: selectable cards */
+.engine.selectable{cursor:pointer;transition:border-color .14s,background .14s}
+.engine.selectable:hover{border-color:var(--line2)}
+.engine.active{border-color:var(--green);background:var(--green2)}
+.engine:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.engine .muted{overflow-wrap:anywhere;line-height:1.45;font-size:10px}
+.engine-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.btn.small{height:26px;padding:0 10px;font-size:10px}
+.ocr-select{
+  border:1px solid var(--line);border-radius:5px;padding:6px 9px;background:var(--panel);
+  color:var(--ink);font:inherit;font-size:10px;max-width:190px;margin-left:auto;cursor:pointer;
+}
+.ocr-select:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+
+/* Run OCR */
+.ocr-actions{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+.ocr-progress{margin-top:12px}
+.ocr-progress .muted{margin-top:7px;font-size:10px}
+.ocr-bar{height:6px;border-radius:999px;background:var(--line);overflow:hidden;position:relative}
+.ocr-bar i{display:block;height:100%;width:0;background:var(--green);border-radius:inherit;transition:width .25s ease}
+.ocr-bar.indeterminate i{position:absolute;top:0;width:34%;left:-34%;animation:ocrSlide 1.2s ease-in-out infinite}
+@keyframes ocrSlide{to{left:100%}}
+@media (prefers-reduced-motion:reduce){.ocr-bar.indeterminate i{animation:none;left:0;width:100%;opacity:.5}}
+.ocr-summary{
+  margin-top:12px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;font-size:10px;
+  background:color-mix(in srgb,var(--green2) 60%,transparent);line-height:1.5;overflow-wrap:anywhere;
+}
+.ocr-summary.warn{
+  border-color:color-mix(in srgb,var(--amber) 55%,var(--line));
+  background:color-mix(in srgb,var(--amber) 14%,var(--panel));
+}
+.ocr-row{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  margin-top:14px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;
+}
+.ocr-row .muted{margin-top:3px;font-size:10px;line-height:1.45}
+.ocr-confirm{
+  margin-top:12px;padding:10px 12px;border-radius:6px;font-size:11px;line-height:1.5;
+  border:1px solid color-mix(in srgb,var(--amber) 55%,var(--line));
+  background:color-mix(in srgb,var(--amber) 14%,var(--panel));color:var(--ink);
+}
+.ocr-confirm-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+
+/* page text preview and OCR page list */
+.ocr-previewhead{margin:4px 0 10px;font-size:10px}
+.ocr-preview{
+  margin:0 0 14px;padding:10px 11px;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:11px/1.55 'Segoe UI',Arial,sans-serif;border:1px solid var(--line);border-radius:6px;
+  background:color-mix(in srgb,var(--bg) 55%,var(--panel));color:var(--ink);scrollbar-width:thin;
+}
+.ocr-listhead{font-size:10px;margin:2px 0 6px}
+.ocr-pagelist{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;scrollbar-width:thin}
+.ocr-pagerow{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 8px;
+  border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);
+  font:inherit;font-size:10px;cursor:pointer;text-align:left;
+}
+.ocr-pagerow:hover{border-color:var(--line2);background:var(--green2)}
+
+/* Smart Pause card (Voice & playback) */
+.sp-card{margin-top:14px}
+.sp-card .sectionrow .theme-switch{margin-left:auto}
+.sp-card .muted{font-size:10px;line-height:1.5}
+.sp-fields{margin-top:14px;display:flex;flex-direction:column;gap:14px;transition:opacity .16s}
+.sp-fields.is-disabled{opacity:.5}
+.sp-range{width:100%;accent-color:var(--green)}
+.sp-label{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;margin-bottom:5px;color:var(--ink)}
+.sp-label b{font-weight:600;color:var(--green);font-size:11px}
+.sp-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.sp-foot .footerhint{margin-top:0;flex:1}
+
+/* Smart Pause quick toggle in the reading transport (same circle as the volume button) */
+.smartpause-trigger{
+  width:34px;height:34px;border:1px solid var(--line);border-radius:50%;background:var(--panel);
+  color:var(--muted);display:grid;place-items:center;cursor:pointer;flex-shrink:0;
+}
+.smartpause-trigger svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+button.smartpause-trigger:hover{border-color:var(--line2)}
+button.smartpause-trigger:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+button.smartpause-trigger.is-on,.darkmode button.smartpause-trigger.is-on,.sepiaMode button.smartpause-trigger.is-on{
+  border-color:var(--green);background:var(--green2);color:var(--green);
+}

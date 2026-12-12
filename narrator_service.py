@@ -77,13 +77,24 @@ def start_error_message(exc):
 class NarratorService:
     """One live reading session, from the current page to the end of the book."""
 
-    def __init__(self, backend, synth=edge_synthesize, player_factory=None):
+    def __init__(self, backend, synth=edge_synthesize, player_factory=None, ocr=None, smart=None):
         self.backend, self.synth, self.player_factory = backend, synth, player_factory
+        # ocr: OcrService (OCR text + one-page-ahead background OCR); smart: SmartPauseStore.
+        # Without them (or for EPUB/TXT/DOCX) the narrator behaves exactly as before.
+        self.ocr, self.smart = ocr, smart
         self.speed, self.volume = 1.0, 0.8
         self._lock = threading.RLock()
         self._session = None
         self._book_id = None
         self._error = ""
+        self._pdf_mode = False
+        self._segmenter = None
+        self._pages = []
+        self._cur_page = 0
+        self._start_page = 0
+        self._audio_queued = False
+        self._note = ""
+        self._last_ocr_tick = 0.0
 
     def _page_text(self, index):
         with self.backend._lock:
@@ -110,6 +121,66 @@ class NarratorService:
                 return text, page
         return None
 
+    def is_active(self):
+        with self._lock:
+            return self._session is not None
+
+    # ---- PDF narration with Smart Pause and background OCR
+    def _smart_settings(self):
+        return self.smart.get() if self.smart is not None else None
+
+    def _collect_pdf(self):
+        """Next page's segments: ("segments", texts, cues, page), ("pending", page) or ("end",)."""
+        while self._next_page < self._page_count:
+            page = self._next_page
+            if self.ocr.prefetch_state(page) == "pending":
+                return ("pending", page)
+            self._segmenter.set_settings(self._smart_settings())
+            segments = self._segmenter.segments_for_page(page, first_in_session=not self._audio_queued)
+            self._next_page += 1
+            if segments:
+                self._audio_queued = True
+                return ("segments", [t for t, _ in segments], [c for _, c in segments], page)
+        return ("end",)
+
+    def _feed_pdf(self, session):
+        """Stay one page ahead of the voice. Returns True when no more text will arrive."""
+        waiting = session.waiting_for_input
+        para = session.current_para()
+        if para is not None and para < len(self._pages):
+            self._cur_page = self._pages[para]
+        while True:
+            if self._next_page >= self._page_count:
+                if not self._audio_queued and not self._error:
+                    reason = self.ocr.background_status().get("error", "")
+                    self._error = "No readable text found. Scanned pages need OCR." + (f" {reason}" if reason else "")
+                self._note = ""
+                session.close_input()
+                return True
+            if self._next_page > self._cur_page + 1 and not waiting:
+                return False
+            try:
+                result = self._collect_pdf()
+            except Exception as exc:
+                self._error = f"Could not read the next page: {exc}"
+                session.close_input()
+                return True
+            if result[0] == "segments":
+                self._pages.extend([result[3]] * len(result[1]))
+                session.append_paragraphs(result[1], cues=result[2])
+                self._note, waiting = "", False
+                continue
+            if result[0] == "pending":
+                self._note = f"Preparing page {result[1] + 1} (OCR)…" if waiting else ""
+                now = time.monotonic()
+                if now - self._last_ocr_tick >= 0.25:
+                    self._last_ocr_tick = now
+                    self.ocr.background_tick(result[1], session.buffered_seconds(), waiting,
+                                             bool(session.queue.paused))
+                return False
+            # ("end",): the loop head closes the input on the next pass
+            self._next_page = self._page_count
+
     def play(self, page):
         with self._lock:
             self.stop()
@@ -121,20 +192,46 @@ class NarratorService:
                     self._book_id = self.backend._open_book_id
                     pdf = self.backend._pdf_service
                     self._page_count = pdf.page_count if pdf.is_open else len(self.backend._text_pages)
+                    title = str((self.backend._open_book or {}).get("title") or "")
+                    pdf_open = bool(pdf.is_open)
                 self._next_page = max(0, min(int(page), self._page_count - 1))
                 self._carry = ""
-                first = self._next_segment()
-                if first is None:
-                    return {"ok": False, "error": "No readable text found. Scanned pages need OCR."}
+                self._pdf_mode = bool(self.ocr is not None and pdf_open and self.ocr.has_book())
+                paragraphs, cues = [], []
+                if self._pdf_mode:
+                    from smart_pause import PdfPageSegmenter
+                    self._start_page = self._cur_page = self._next_page
+                    self._audio_queued, self._note, self._last_ocr_tick = False, "", 0.0
+                    self._segmenter = PdfPageSegmenter(self._page_count, self.ocr.page_text, title,
+                                                       self._smart_settings())
+                    self.ocr.begin_session()
+                    first = self._collect_pdf()
+                    if first[0] == "end":
+                        self.ocr.end_session()
+                        self._pdf_mode = False
+                        return {"ok": False, "error": "No readable text found. Scanned pages need OCR."}
+                    if first[0] == "segments":
+                        paragraphs, cues = first[1], first[2]
+                        self._pages = [first[3]] * len(paragraphs)
+                    else:
+                        self._pages = []        # first page is being OCRed: the session waits for it
+                else:
+                    first = self._next_segment()
+                    if first is None:
+                        return {"ok": False, "error": "No readable text found. Scanned pages need OCR."}
+                    paragraphs = [first[0]]
+                    self._pages = [first[1]]
                 session = Narration(
-                    [first[0]], 0, self.synth,
+                    paragraphs, 0, self.synth,
                     lambda text: VOICES["fa" if is_persian(text) else "en"],
                     lambda: self.speed, player_factory=self.player_factory or LivePlayer,
-                    volume=self.volume, wait_for_more=True)
-                self._pages = [first[1]]
+                    volume=self.volume, wait_for_more=True, segment_cues=cues)
                 session.start()
             except Exception as exc:
                 traceback.print_exc()  # full technical detail stays in the console
+                if self._pdf_mode and self.ocr is not None:
+                    self.ocr.end_session()
+                    self._pdf_mode = False
                 return {"ok": False, "error": start_error_message(exc)}
             self._session = session
             threading.Thread(target=self._feed, args=(session,), daemon=True).start()
@@ -148,6 +245,10 @@ class NarratorService:
                 if self.backend._open_book_id != self._book_id:
                     self.stop()
                     return
+                if self._pdf_mode:
+                    if self._feed_pdf(session):
+                        return
+                    continue
                 if not session.waiting_for_input:
                     continue
                 try:
@@ -171,6 +272,10 @@ class NarratorService:
         with self._lock:
             session, self._session = self._session, None
             self._error = ""
+            self._note = ""
+            if self._pdf_mode and self.ocr is not None:
+                self._pdf_mode = False
+                self.ocr.end_session()
             if session:
                 session.stop()
             return {"ok": True, "state": "stopped"}
@@ -201,8 +306,15 @@ class NarratorService:
             para = session.current_para()
             state = ("paused" if session.queue.paused else
                      "buffering" if para is None or session.is_buffering() else "playing")
-            return {"ok": True, "state": state, "page": self._pages[para or 0],
-                    "page_count": self._page_count}
+            if para is not None and para < len(self._pages):
+                page = self._pages[para]
+            else:
+                page = self._cur_page if self._pdf_mode else (self._pages[0] if self._pages else 0)
+            result = {"ok": True, "state": state, "page": page, "page_count": self._page_count}
+            if self._pdf_mode:
+                result["note"] = self._note
+                result["ocr"] = self.ocr.background_status()
+            return result
 
 
 class NarratorApiMixin:
@@ -210,7 +322,9 @@ class NarratorApiMixin:
 
     def __init__(self, backend):
         super().__init__(backend)
-        self._narrator = NarratorService(backend)
+        # The OCR and Smart Pause mixins (when present) are initialised first (see main.py).
+        self._narrator = NarratorService(backend, ocr=getattr(self, "_ocr", None),
+                                         smart=getattr(self, "_smart", None))
 
     def narrator_play(self, page): return self._narrator.play(page)
     def narrator_toggle_pause(self): return self._narrator.toggle_pause()

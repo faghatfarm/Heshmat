@@ -10,7 +10,7 @@ function show(r){
   play.setAttribute('aria-label',play.title);
   stopBtn.disabled=!active;
   $('narratorState').textContent=labels[state];
-  $('narratorInfo').textContent=active?`Page ${r.page+1} of ${r.page_count}`:'Play starts from the page open in Reading.';
+  $('narratorInfo').textContent=active?(r.note||`Page ${r.page+1} of ${r.page_count}`):'Play starts from the page open in Reading.';
   $('narratorProgress').style.width=active?((r.page+1)/r.page_count*100)+'%':'0%';
   if(r.error)toast(r.error);
   clearTimeout(timer);

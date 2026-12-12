@@ -9,9 +9,11 @@ import window_resize
 from backend import APP_NAME, APP_VERSION, HeshmatApi, HeshmatBackend
 from bookmark_backend import BookmarkApiMixin
 from narrator_service import NarratorApiMixin
+from ocr_service import OcrApiMixin
+from smart_pause import SmartPauseApiMixin
 
 
-class WindowApi(NarratorApiMixin, BookmarkApiMixin, HeshmatApi):
+class WindowApi(NarratorApiMixin, OcrApiMixin, SmartPauseApiMixin, BookmarkApiMixin, HeshmatApi):
     """Adds frameless-window behaviour and bookmark API to the existing API."""
 
     def start_resize(self, edge):
@@ -60,6 +62,7 @@ def main():
         webview.start(debug="--debug" in sys.argv)
     finally:
         api.narrator_stop()
+        api.ocr_shutdown()
         backend.shutdown()
 
 

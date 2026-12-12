@@ -31,7 +31,7 @@
 
     <section class="page" id="reading">
       <div class="readinghead"><div><div class="readingtitle" id="readingTitle">No book open <span class="tag">—</span> <span class="tag green" id="sourceTag">Ready</span></div><div class="muted" id="readingSubtitle" style="margin-top:5px">Choose a book from Library</div></div><div class="readingtools"><div class="themegroup" id="readerThemes"><button class="sel" data-theme="light">Light</button><button data-theme="sepia">Sepia</button><button data-theme="dark">Dark</button></div><button class="theme-switch" id="applyThemeBtn" type="button" role="switch" aria-checked="false" aria-label="Apply reading theme to page" title="Apply reading theme to page"><span></span></button><button class="btn" id="zoomOut">−</button><button class="btn" id="zoomIn">＋</button></div></div>
-      <div class="readbody"><div class="canvasarea" id="canvasArea"><div class="paper" id="paper"><div class="paperhead"><span id="paperHeader">HESHMAT READER</span></div><div class="papercontent" id="paperContent">Open a book from your library to start reading.</div><div class="paperfoot"><span id="paperAuthor"> </span></div></div><button class="zoomlabel" id="zoomLabel" type="button" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button></div><aside class="sidepanel"><div class="tabs"><button class="active">☷ Contents</button><button>♧ Marks</button><button>▤ Notes</button></div><div class="sideinner"><div class="toggleline">Reading tools <span class="tag">Stage 1</span></div><p class="muted">The reading workspace is being connected to the existing reader engines. This reader opens real books and renders PDF pages.</p><div class="sideitem">Native PDF display<div class="muted">Connected</div></div><div class="sideitem">Bookmarks & highlights<div class="muted">Integration pending</div></div><div class="sideitem">Table of contents<div class="muted">Integration pending</div></div></div></aside></div>
+      <div class="readbody"><div class="canvasarea" id="canvasArea"><div class="paper" id="paper"><div class="paperhead"><span id="paperHeader">HESHMAT READER</span></div><div class="papercontent" id="paperContent">Open a book from your library to start reading.</div><div class="paperfoot"><span id="paperAuthor"> </span></div></div><button class="zoomlabel" id="zoomLabel" type="button" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button></div><aside class="sidepanel"><div class="tabs"><button class="active">☷ Contents</button><button>♧ Marks</button><button>▤ Notes</button></div><div class="sideinner"><div class="toggleline">Reading tools <span class="tag">Stage 1</span></div><p class="muted">The reading workspace is being connected to the existing reader engines. This reader opens real books and renders PDF pages.</p><div class="sideitem">Native PDF display<div class="muted">Connected</div></div><div class="sideitem">Page text source<div class="muted" id="sideTextSource">Open a PDF to see it</div></div><div class="sideitem">Background OCR<div class="muted" id="sideBgOcr">Idle · prepares the next page while Narrator reads</div></div><div class="sideitem">Bookmarks & highlights<div class="muted">Integration pending</div></div><div class="sideitem">Table of contents<div class="muted">Integration pending</div></div></div></aside></div>
 
       <div class="narrator-dock" aria-label="Narrator information">
         <div class="narrator-meta">
@@ -59,6 +59,16 @@
 
           <button type="button" class="stop-control" id="narratorStop"
                   title="Stop narration" aria-label="Stop" disabled>■</button>
+
+          <button type="button" class="smartpause-trigger is-on" id="smartPauseQuick"
+                  aria-pressed="true" title="Smart Pause: on" aria-label="Smart Pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5h14"></path>
+              <path d="M5 9h9"></path>
+              <path d="M5 16h14"></path>
+              <path d="M5 20h9"></path>
+            </svg>
+          </button>
 
           <div class="volume-control">
             <button type="button" class="volume-trigger"
@@ -144,10 +154,57 @@
             The voice follows the language of the text.
           </div>
         </div>
+
+        <div class="card sp-card" id="smartPauseCard" style="max-width:520px">
+          <div class="sectionrow">
+            <h3>Smart Pause</h3>
+            <button class="theme-switch is-on" id="smartPauseSwitch" type="button" role="switch"
+                    aria-checked="true" aria-label="Smart Pause" title="Smart Pause on"><span></span></button>
+          </div>
+          <div class="muted">Natural silences while Narrator reads a PDF: between paragraphs, around headings, after long paragraphs and after list items.</div>
+
+          <div class="sp-fields" id="smartPauseFields">
+            <div class="sp-field">
+              <div class="sp-label"><span>Between paragraphs</span><b id="spParagraphValue">0.7 s</b></div>
+              <input class="range sp-range" id="spParagraph" type="range" min="0" max="3" step="0.1" value="0.7" aria-label="Pause between paragraphs">
+            </div>
+            <div class="sp-field">
+              <div class="sp-label"><span>Around headings</span><b id="spHeadingValue">0.7 s</b></div>
+              <input class="range sp-range" id="spHeading" type="range" min="0" max="3" step="0.1" value="0.7" aria-label="Pause around headings">
+            </div>
+            <div class="sp-field">
+              <div class="sp-label"><span>After list items and short lines</span><b id="spListValue">0.6 s</b></div>
+              <input class="range sp-range" id="spList" type="range" min="0" max="3" step="0.1" value="0.6" aria-label="Pause after list items">
+            </div>
+            <div class="sp-field">
+              <div class="sp-label"><span>After a long paragraph</span><b id="spLongValue">0.8 s</b></div>
+              <input class="range sp-range" id="spLong" type="range" min="0" max="3" step="0.1" value="0.8" aria-label="Pause after long paragraphs">
+            </div>
+            <div class="sp-field">
+              <div class="sp-label"><span>A paragraph is “long” from</span><b id="spCharsValue">600 characters</b></div>
+              <input class="range sp-range" id="spChars" type="range" min="150" max="5000" step="50" value="600" aria-label="Long paragraph length in characters">
+              <div class="speed-scale"><span>150</span><span>5000</span></div>
+            </div>
+          </div>
+
+          <div class="sp-foot">
+            <div class="footerhint" id="spHint">Changes apply from the next page Narrator reads. Pauses are silence only; the text is never changed.</div>
+            <button class="btn" id="spReset" type="button">Reset to defaults</button>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section class="page" id="ocr"><header class="pagehead"><div><h1>Text & OCR</h1><div class="sub">Native text, Tesseract and PaddleOCR</div></div><div class="headright"><span class="tag">Integration pending</span><button class="btn" disabled>＋ Run OCR</button><button class="btn" disabled>History</button></div></header><div class="content"><div class="ocr-layout"><div><div class="card"><div class="sectionrow"><h3>How this book is read</h3><span class="tag" id="ocrBookStatus">No book selected</span></div><div class="muted">This page will connect to Heshbil's existing native-text and OCR pipeline. The existing OCR engines and their page-level source labels must be preserved.</div><div class="modebar"><button class="modebtn active" disabled>Native</button><button class="modebtn" disabled>OCR</button></div><div class="muted">Two-column reading order is a required regression test before OCR integration is considered complete.</div></div><div class="card mt"><h3>Engines</h3><div class="enginegrid"><div class="engine"><strong>Tesseract</strong><div class="muted mt8">Existing engine · integration pending.</div><div class="tag mt12">Not connected</div></div><div class="engine"><strong>PaddleOCR</strong><div class="muted mt8">Existing optional engine · integration pending.</div><div class="tag mt12">Not connected</div></div></div></div><div class="card mt"><h3>Run OCR</h3><div class="muted">No OCR operation is started by this prototype. The next stage will connect cancellation, progress reporting and page-specific source tracking.</div></div></div><div class="card"><div class="sectionrow"><h3>Page text</h3><span class="tag">Preview</span></div><div class="empty small">Page-by-page OCR status will appear here after the real OCR controller is connected.</div></div></div></div></section>
+    <section class="page" id="ocr"><header class="pagehead"><div><h1>Text & OCR</h1><div class="sub">Native text, Tesseract and PaddleOCR</div></div><div class="headright"><span class="tag" id="ocrHeaderTag">No book open</span><button class="btn primary" id="ocrRunHeader" type="button">＋ Run OCR</button><button class="btn" disabled>History</button></div></header><div class="content"><div class="ocr-layout"><div>
+<div class="card"><div class="sectionrow"><h3>How this book is read</h3><span class="tag" id="ocrBookStatus">No book selected</span></div><div class="muted">Heshmat reads the text embedded in a PDF first and uses OCR only for scanned or damaged pages. Results are cached for each book, and the original PDF is never changed.</div><div class="modebar" role="group" aria-label="Text source for the page shown in Reading"><button class="modebtn active" id="ocrModeNative" type="button">Native</button><button class="modebtn" id="ocrModeOcr" type="button">OCR</button></div><div class="muted" id="ocrPageLine">Open a PDF in Reading to see where its text comes from.</div><div class="ocr-confirm" id="ocrConfirm" hidden><div id="ocrConfirmText"></div><div class="ocr-confirm-actions"><button class="btn primary" id="ocrConfirmYes" type="button">Run OCR on this page</button><button class="btn" id="ocrConfirmNo" type="button">Cancel</button></div></div></div>
+<div class="card mt"><div class="sectionrow"><h3>Engines</h3><select class="ocr-select" id="ocrLanguage" aria-label="OCR language"></select></div><div class="enginegrid" role="radiogroup" aria-label="OCR engine">
+<div class="engine selectable" id="engineTesseract" data-engine="tesseract" role="radio" tabindex="0" aria-checked="false"><strong>Tesseract</strong><div class="muted mt8" id="engineTesseractNote">Checking…</div><div class="engine-foot"><span class="tag" id="engineTesseractTag">Checking…</span><button class="btn small" id="tessChoose" type="button" title="Choose tesseract.exe if Heshmat cannot find it">Choose…</button></div></div>
+<div class="engine selectable" id="enginePaddle" data-engine="paddle" role="radio" tabindex="0" aria-checked="false"><strong>PaddleOCR</strong><div class="muted mt8" id="enginePaddleNote">Checking…</div><div class="engine-foot"><span class="tag" id="enginePaddleTag">Checking…</span><button class="btn small" id="paddleDiag" type="button" title="Open the folder with Paddle diagnostics">Diagnostics</button><button class="btn small" id="paddleReset" type="button" title="Delete downloaded PaddleOCR models so they download again">Reset models</button></div></div></div>
+<div class="ocr-confirm" id="paddleConfirm" hidden><div>Remove the downloaded PaddleOCR models? PDFs, reading progress, Tesseract models and OCR results are not touched. The next PaddleOCR run downloads the models again and needs internet access.</div><div class="ocr-confirm-actions"><button class="btn primary" id="paddleConfirmYes" type="button">Reset models</button><button class="btn" id="paddleConfirmNo" type="button">Cancel</button></div></div>
+<div class="footerhint" id="ocrEngineHint">The selected engine is used for “Run OCR” and for background OCR while Narrator reads.</div></div>
+<div class="card mt"><h3>Run OCR</h3><div class="muted">Recognize pages that have no usable text. Pages with good embedded text are kept, and every result is cached so a page is processed once.</div><div class="ocr-actions"><button class="btn" id="ocrRunCurrent" type="button">OCR this page</button><button class="btn primary" id="ocrRunMissing" type="button">OCR missing pages</button><button class="btn" id="ocrRunAll" type="button">OCR all pages</button><button class="btn" id="ocrCancel" type="button" hidden>Cancel</button></div><div class="ocr-progress" id="ocrProgress" hidden><div class="ocr-bar"><i id="ocrBar" style="width:0%"></i></div><div class="muted" id="ocrProgressText"></div></div><div class="ocr-summary muted" id="ocrSummary" hidden></div>
+<div class="ocr-row"><div>OCR the next page while Narrator reads<div class="muted">Prepares the following page in the background so narration does not stop at a page turn. Uses little CPU and runs only while there is audio buffered.</div></div><button class="theme-switch is-on" id="ocrAutoSwitch" type="button" role="switch" aria-checked="true" aria-label="OCR the next page while Narrator reads" title="Background OCR on"><span></span></button></div></div>
+</div><div class="card"><div class="sectionrow"><h3>Page text</h3><span class="tag" id="ocrPreviewTag">Preview</span></div><div class="ocr-previewhead muted" id="ocrPreviewHead">Open a PDF to preview the text of the page shown in Reading.</div><pre class="ocr-preview" id="ocrPreview" dir="auto" hidden></pre><div class="ocr-listhead muted" id="ocrListHead" hidden>Pages with OCR text</div><div class="ocr-pagelist" id="ocrPageList"></div></div></div></div></section>
 
     <section class="page" id="settings"><header class="pagehead"><div><h1>Settings</h1><div class="sub">Appearance and application preferences</div></div></header><div class="content"><div class="settingswrap"><div class="card settingscard"><h3>Appearance</h3><div class="themechoices"><button class="themechoice active" data-app-theme="light"><div class="themepreview light"><b></b><i></i><i class="short"></i></div><div class="theme-label">Light</div></button><button class="themechoice" data-app-theme="sepia"><div class="themepreview sepia"><b></b><i></i><i class="short"></i></div><div class="theme-label">Sepia</div></button><button class="themechoice" data-app-theme="dark"><div class="themepreview dark"><b></b><i></i><i class="short"></i></div><div class="theme-label">Dark</div></button></div><div class="settingsgrid"><div><div class="card settingscard"><h3>PDF appearance <span class="tag">Integration pending</span></h3><div class="option disabled-option"><span class="radio"></span><div>Choose per book<div class="muted">A PDF can keep its own display preference.</div></div></div><div class="option disabled-option"><span class="radio"></span><div>Follow the app theme<div class="muted">Apply the selected theme to PDF pages.</div></div></div><div class="option disabled-option"><span class="radio"></span><div>Keep original colours<div class="muted">Never recolour the PDF page.</div></div></div></div><div class="card settingscard"><h3>Files and data</h3><div class="settingrow">Heshmat data folder <span class="tag">Separate</span></div><div class="footerhint">Heshbil library is read-only. Heshmat settings and reading progress are stored separately.</div></div></div><div><div class="card settingscard"><h3>Reading <span class="tag">Integration pending</span></h3><div class="option disabled-option"><span class="radio"></span>Open on start: Library</div><div class="option disabled-option"><span class="radio"></span>Open on start: last book</div><div class="settingrow">Remember Heshmat reading position <span class="tag">Active</span></div></div><div class="card settingscard"><h3>About</h3><strong>Heshmat 0.2.4 · Stage 1</strong><div class="footerhint">Base44 visual reference · Heshbil engine source audit</div></div></div></div></div></div></section>
   </main>
@@ -155,6 +212,8 @@
 <div class="toast" id="toast" hidden></div>
 <script src="app.js"></script>
 <script src="narrator.js"></script>
+<script src="smart_pause.js"></script>
+<script src="ocr.js"></script>
 <script src="page_thumbnails.js"></script>
 <script src="resize.js"></script>
 </body></html>
