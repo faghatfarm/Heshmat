@@ -1,0 +1,29 @@
+HESHMAT — SMOOTH CHARACTER-BY-CHARACTER NARRATOR HIGHLIGHT
+
+CONTENTS
+- ui/narrator_highlight.js: replacement UI highlight file.
+- APPLY_SMOOTH_HIGHLIGHT_FIX.py / .bat: safely patches narrator_service.py.
+
+INSTALL
+1. Close Heshmat completely.
+2. Extract this ZIP to a temporary location.
+3. Open the folder named Heshmat_Smooth_Character_Highlight_Fix.
+4. Copy the CONTENTS of that folder into your existing Heshmat project root —
+   the folder containing narrator_service.py, narrator.py, backend.py, and
+   (usually) .venv. Merge the supplied ui folder with the existing ui folder.
+   Do not copy the outer Heshmat_Smooth_Character_Highlight_Fix folder itself
+   as a new subfolder inside the project.
+5. Allow Windows to replace ui/narrator_highlight.js.
+6. Double-click APPLY_SMOOTH_HIGHLIGHT_FIX.bat from the Heshmat project root.
+7. Confirm that it reports SUCCESS and Python syntax validation passed.
+8. Start Heshmat and test narration on a PDF and a text-based book.
+
+The Python patcher checks the expected source section before writing. If the
+source does not match, it stops without changing narrator_service.py.
+
+No dependency installation is required. No settings, book data, OCR files,
+audio caches, or other application files are changed. The GitHub repository
+is not modified.
+
+After a successful installation, the two APPLY_SMOOTH_HIGHLIGHT_FIX files
+and this INSTALL.txt can be deleted. Keep ui/narrator_highlight.js.

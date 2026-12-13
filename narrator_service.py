@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import io
 import re
 import threading
 import time
 import traceback
+import unicodedata
 
 import pymupdf as fitz
 
@@ -333,18 +335,65 @@ class NarratorService:
         if not self.highlight_enabled:
             return result
         try:
-            word = session.current_word()
-            if word is None:
+            # Read the sound card's actual playhead once so the word and its
+            # within-word progress always refer to the same audio position.
+            heard = session.queue.heard()
+            if heard is None:
                 return result
-            segment, start, end = word
+            chunk, sample = heard
+            if chunk.is_silence:
+                return result
+
+            marks = chunk.marks
+            if not marks:
+                segment, start, end = chunk.para, None, None
+                progress = 0.0
+            else:
+                index = bisect.bisect_right([mark[0] for mark in marks], sample) - 1
+                if index < 0:
+                    return result
+                first, last, start, end = marks[index]
+                from narrator import WORD_HOLD_SECONDS
+                if sample - last > WORD_HOLD_SECONDS * session.queue.rate:
+                    return result
+                segment = chunk.para
+                progress = (1.0 if last <= first else
+                            max(0.0, min(1.0, (sample - first) / (last - first))))
+
             if start is None:                 # this voice sent no word timing: never guess
                 result["untimed"] = True
+                result["segment"] = segment
                 if segment < len(self._pages):
                     result["page"] = self._pages[segment]
                 return result
+
             found = tracker.locate(segment, start, end)
             if found:
-                result.update(found, key=f"{segment}:{start}")
+                # The TTS engine supplies word timing, not per-character timing.
+                # Interpolate within this word using the real audio playhead.
+                token_text = ""
+                try:
+                    local_start = max(0, int(start) - int(chunk.start))
+                    local_end = max(local_start, int(end) - int(chunk.start))
+                    token_text = str(chunk.text or "")[local_start:local_end]
+                except (TypeError, ValueError):
+                    pass
+                rtl = False
+                for character in token_text:
+                    direction = unicodedata.bidirectional(character)
+                    if direction in ("R", "AL"):
+                        rtl = True
+                        break
+                    if direction == "L":
+                        break
+                result.update(
+                    found,
+                    key=f"{segment}:{start}",
+                    segment=segment,
+                    progress=progress,
+                    char_count=max(1, int(end) - int(start)),
+                    rtl=rtl,
+                )
         except Exception:
             traceback.print_exc()
         return result

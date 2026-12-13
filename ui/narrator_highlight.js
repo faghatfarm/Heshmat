@@ -1,11 +1,14 @@
-/* Heshmat — Narrator highlight. Keeps every spoken word marked until the
-   narrator reaches the next paragraph. Python reports the word from the
-   sound card's real play position; nothing here is timed or estimated. */
+/* Heshmat — smooth narrator highlight.
+   The service reports the real playhead fraction inside the current spoken word.
+   This UI reveals that word from its first character to its last, while retaining
+   completed words until the paragraph changes. PDF fragments remain independent. */
 (()=>{
 const button=$('highlightToggle'),content=$('paperContent');
-const NAME='heshmat-narrator',POLL_MS=80,SCROLL_GRACE_MS=4000;
+const NAME='heshmat-narrator',POLL_MS=40,SCROLL_GRACE_MS=4000;
 let enabled=true,playing=false,running=false,run=0,timer=null,saving=Promise.resolve();
-let narratorPage=null,shownKey='',paragraphKey='',boxes=[],textRanges=[],lastScrollByUser=-SCROLL_GRACE_MS;
+let narratorPage=null,currentWordKey='',paragraphKey='';
+let permanentBoxes=[],activeBoxes=[],completedTextRanges=[],activeTextRanges=[];
+let lastScrollByUser=-SCROLL_GRACE_MS;
 const warned=new Set();
 
 function paintButton(){
@@ -13,52 +16,118 @@ function paintButton(){
   button.setAttribute('aria-pressed',String(enabled));
   button.title=enabled?'Highlight: on (click to turn off)':'Highlight: off (click to turn on)';
 }
+function removeBoxes(items){for(const item of items){const box=item.box||item;if(box&&box.parentNode)box.remove()}}
 function clear(){
-  boxes.forEach(box=>box.remove());boxes=[];
-  textRanges=[];
+  removeBoxes(permanentBoxes);removeBoxes(activeBoxes);
+  permanentBoxes=[];activeBoxes=[];completedTextRanges=[];activeTextRanges=[];
   if(window.CSS&&CSS.highlights)CSS.highlights.delete(NAME);
-  shownKey='';
-  paragraphKey='';
+  currentWordKey='';paragraphKey='';
+}
+function commitCurrentWord(){
+  // The next word has started, so the current word is now fully read.
+  for(const item of activeBoxes){setBoxProgress(item,1);permanentBoxes.push(item.box)}
+  activeBoxes=[];
+  for(const item of activeTextRanges){
+    const range=makeRange(item.node,item.start,item.end);
+    if(range)completedTextRanges.push(range);
+  }
+  activeTextRanges=[];
 }
 function warnOnce(key,message){if(!warned.has(key)){warned.add(key);toast(message)}}
-
-/* ---------- drawing ---------- */
-function drawBoxes(r){
-  const wrap=content.querySelector('.pdf-page-wrap');
-  if(!wrap||Number(wrap.dataset.page)!==r.page||!r.rects.length)return null;
-  const image=wrap.querySelector('img');
-  if(!image||!image.complete||!image.naturalWidth)return null;      // retry next poll once the page is laid out
-
-  // Add permanent boxes for this word. Never move or reuse a box from an earlier word.
-  r.rects.forEach(rect=>{
-    const [x0,y0,x1,y1]=rect;
-    const box=document.createElement('div');
-    box.className='narrator-hl';
-    box.setAttribute('aria-hidden','true');
-    box.style.left=`calc(${x0*100}% - 2px)`;
-    box.style.width=`calc(${(x1-x0)*100}% + 4px)`;
-    box.style.top=`${y0*100}%`;
-    box.style.height=`${(y1-y0)*100}%`;
-    wrap.append(box);
-    boxes.push(box);
-  });
-
-  const [x0,y0,x1,y1]=r.rects[0];
-  return ()=>{const page=wrap.getBoundingClientRect();return {top:page.top+y0*page.height,bottom:page.top+y1*page.height,
-    left:page.left+x0*page.width,right:page.left+x1*page.width,height:(y1-y0)*page.height}};
+function clamp(value,min,max){return Math.max(min,Math.min(max,value))}
+function charStep(progress,count){
+  const n=Math.max(1,Number(count)||1);
+  return clamp(Math.floor(clamp(progress,0,1)*n+1e-7)/n,0,1);
 }
-function drawText(r){
+
+/* ---------- PDF image pages ---------- */
+function orderedParts(rects,rtl){
+  const parts=(rects||[]).map(rect=>({rect,weight:Math.max(0,Number(rect[2])-Number(rect[0]))}));
+  parts.sort((a,b)=>{
+    const ah=Math.max(.0001,a.rect[3]-a.rect[1]),bh=Math.max(.0001,b.rect[3]-b.rect[1]);
+    const rowTolerance=Math.min(ah,bh)*.45;
+    if(Math.abs(a.rect[1]-b.rect[1])>rowTolerance)return a.rect[1]-b.rect[1];
+    return rtl ? b.rect[2]-a.rect[2] : a.rect[0]-b.rect[0];
+  });
+  return parts;
+}
+function setBoxProgress(item,fraction){
+  const [x0,y0,x1,y1]=item.rect;
+  const f=clamp(fraction,0,1),width=Math.max(0,(x1-x0)*f);
+  const left=item.rtl?x1-width:x0;
+  item.box.style.left=`${left*100}%`;
+  item.box.style.width=`${width*100}%`;
+  item.box.style.top=`${y0*100}%`;
+  item.box.style.height=`${(y1-y0)*100}%`;
+  item.box.style.opacity=f>0?'1':'0';
+}
+function updatePdf(r,progress){
+  const wrap=content.querySelector('.pdf-page-wrap');
+  if(!wrap||Number(wrap.dataset.page)!==r.page||!Array.isArray(r.rects)||!r.rects.length)return null;
+  const image=wrap.querySelector('img');
+  if(!image||!image.complete||!image.naturalWidth)return null;
+
+  const parts=orderedParts(r.rects,!!r.rtl);
+  const total=parts.reduce((sum,p)=>sum+p.weight,0);
+  if(!total)return null;
+  const overall=charStep(progress,r.char_count);
+  let remaining=overall*total;
+
+  // Keep each physical fragment in its own overlay. Never draw a union between
+  // distant positions, columns, or lines on the page.
+  if(activeBoxes.length!==parts.length){
+    removeBoxes(activeBoxes);activeBoxes=[];
+    for(const part of parts){
+      const box=document.createElement('div');
+      box.className='narrator-hl glide';
+      box.setAttribute('aria-hidden','true');
+      box.style.transition='left 45ms linear,width 45ms linear,opacity 45ms linear';
+      wrap.append(box);
+      activeBoxes.push({box,rect:part.rect,rtl:!!r.rtl});
+    }
+  }
+  let firstVisible=null;
+  parts.forEach((part,index)=>{
+    const local=part.weight?clamp(remaining/part.weight,0,1):0;
+    remaining=Math.max(0,remaining-part.weight);
+    const item=activeBoxes[index];
+    item.rect=part.rect;item.rtl=!!r.rtl;
+    setBoxProgress(item,local);
+    if(!firstVisible&&local>0)firstVisible=item;
+  });
+  if(!firstVisible)return null;
+  return ()=>{
+    const page=wrap.getBoundingClientRect(),box=firstVisible.box.getBoundingClientRect();
+    return {top:box.top,bottom:box.bottom,left:box.left,right:box.right,height:box.height};
+  };
+}
+
+/* ---------- EPUB / TXT / DOCX text pages ---------- */
+function makeRange(node,start,end){
+  if(!node||end<=start||start<0||end>node.length)return null;
+  const range=new Range();range.setStart(node,start);range.setEnd(node,end);return range;
+}
+function updateText(r,progress){
   const holder=content.querySelector('[data-text-page]');
   const node=holder&&holder.firstChild;
-  if(!node||Number(holder.dataset.textPage)!==r.page||!r.ranges.length||!(window.CSS&&CSS.highlights))return null;
-  const ranges=r.ranges.filter(([a,b])=>b<=node.length).map(([a,b])=>{const range=new Range();range.setStart(node,a);range.setEnd(node,b);return range});
-  if(!ranges.length)return null;
-
-  // CSS.highlights.set replaces the previous Highlight object, so include all
-  // ranges collected in this paragraph whenever a new word is added.
-  textRanges.push(...ranges);
-  CSS.highlights.set(NAME,new Highlight(...textRanges));
-  return ()=>ranges[0].getBoundingClientRect();
+  if(!node||Number(holder.dataset.textPage)!==r.page||!Array.isArray(r.ranges)||!r.ranges.length||!(window.CSS&&CSS.highlights))return null;
+  if(!activeTextRanges.length){
+    activeTextRanges=r.ranges.filter(([a,b])=>b>a&&b<=node.length).map(([a,b])=>({node,start:a,end:b}));
+  }
+  if(!activeTextRanges.length)return null;
+  const fraction=charStep(progress,activeTextRanges.reduce((n,item)=>n+item.end-item.start,0));
+  const total=activeTextRanges.reduce((n,item)=>n+item.end-item.start,0);
+  let remaining=Math.ceil(total*fraction),visible=[];
+  for(const item of activeTextRanges){
+    const length=item.end-item.start;
+    const take=clamp(remaining,0,length);
+    const range=makeRange(item.node,item.start,item.start+take);
+    if(range)visible.push(range);
+    remaining=Math.max(0,remaining-length);
+  }
+  CSS.highlights.set(NAME,new Highlight(...completedTextRanges,...visible));
+  const first=visible[0];
+  return first?()=>first.getBoundingClientRect():null;
 }
 
 /* ---------- following ---------- */
@@ -67,12 +136,11 @@ function keepInView(rect){
   const view=content.getBoundingClientRect(),word=rect();
   if(!view.height||!word.height)return;
   let top=content.scrollTop,left=content.scrollLeft,move=false;
-  if(word.top<view.top+view.height*0.08||word.bottom>view.bottom-view.height*0.15){top+=word.top-view.top-view.height*0.3;move=true}
-  if(word.left<view.left+8||word.right>view.right-8){left+=word.left-view.left-view.width*0.25;move=true}
+  if(word.top<view.top+view.height*.08||word.bottom>view.bottom-view.height*.15){top+=word.top-view.top-view.height*.3;move=true}
+  if(word.left<view.left+8||word.right>view.right-8){left+=word.left-view.left-view.width*.25;move=true}
   if(move)content.scrollTo({top,left,behavior:'smooth'});
 }
 async function followPage(page){
-  // Turn the page only when the voice moves to another one, so browsing ahead is possible meanwhile.
   if(page===narratorPage)return;
   const previousPage=narratorPage;
   narratorPage=page;
@@ -84,28 +152,24 @@ async function followPage(page){
 
 async function show(r,token){
   if(!activeBook||String(activeBook.id)!==r.book){clear();return}
-  // A short silence between words/phrases is still inside the same paragraph.
-  // Keep the words already read visible until a new paragraph is reported.
+  // A pause/silence between words does not erase any already-read text.
   if(r.page===undefined||r.page===null)return;
   await followPage(r.page);
   if(token!==run)return;
-
   if(r.untimed){clear();warnOnce('untimed','This voice did not report word timing, so there is nothing to highlight.');return}
 
-  // The narrator's key is "paragraphIndex:characterStart". Its first part is
-  // stable across every word in one paragraph and changes at the next paragraph.
   const paragraph=String(r.segment??String(r.key||'').split(':',1)[0]);
   if(!paragraph)return;
   if(paragraph!==paragraphKey){clear();paragraphKey=paragraph}
-
-  if(r.pending)return;                                      // keep earlier words while positions are prepared
+  if(r.pending)return;
   if(r.unavailable){warnOnce(`${r.book}:${r.page}`,`Highlight is not available on page ${r.page+1}: no word positions.`);return}
-  if(!r.key||r.key===shownKey)return;                        // one mark per spoken word, not per polling tick
+  if(!r.key)return;
 
-  const rect=r.kind==='text'?drawText(r):drawBoxes(r);
-  if(!rect)return;                                           // retry this word next poll if the page is not ready
-  shownKey=r.key;
-  keepInView(rect);
+  const newWord=r.key!==currentWordKey;
+  if(newWord){commitCurrentWord();currentWordKey=r.key}
+  const progress=Number.isFinite(Number(r.progress))?clamp(Number(r.progress),0,1):1;
+  const rect=r.kind==='text'?updateText(r,progress):updatePdf(r,progress);
+  if(newWord&&rect)keepInView(rect);
 }
 
 async function tick(token){
@@ -114,7 +178,7 @@ async function tick(token){
     const r=await callApi('narrator_position');
     if(token!==run)return;
     if(!r.active){clear();wait=300}
-    else{await show(r,token);if(r.paused)wait=250}
+    else{await show(r,token);if(r.paused)wait=120}
   }catch(e){wait=1000}
   if(token===run)timer=setTimeout(()=>tick(token),wait);
 }
@@ -125,21 +189,16 @@ document.addEventListener('heshmat:narrator',e=>{
   playing=e.detail.state!=='stopped';
   if(playing)start();else stop();
 });
-
 button.addEventListener('click',()=>{
   enabled=!enabled;paintButton();
   const value=enabled;
   if(!value)stop();
-  // Saved in order; turning on starts only after Python knows, then syncs at once.
   saving=saving.then(async()=>{
     try{await callApi('narrator_highlight',value);if(value&&enabled)start()}
     catch(e){toast(e.message)}
   });
 });
-
-// Never fight the reader: after scrolling or dragging the page, wait before following again.
 for(const type of ['wheel','pointerdown','touchstart'])content.addEventListener(type,()=>{lastScrollByUser=performance.now()},{passive:true});
-
 async function load(){
   try{const r=await callApi('narrator_highlight');if(r&&r.ok){enabled=!!r.enabled;paintButton();if(!enabled)stop();else start()}}catch(e){}
 }
