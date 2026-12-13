@@ -1,11 +1,11 @@
-/* Heshmat — Narrator highlight. Marks only the word the voice is saying right now.
-   Python reports that word from the sound card's real play position; nothing here
-   is timed or estimated. Off means off: no polling, no marks, no page following. */
+/* Heshmat — Narrator highlight. Keeps every spoken word marked until the
+   narrator reaches the next paragraph. Python reports the word from the
+   sound card's real play position; nothing here is timed or estimated. */
 (()=>{
 const button=$('highlightToggle'),content=$('paperContent');
 const NAME='heshmat-narrator',POLL_MS=80,SCROLL_GRACE_MS=4000;
 let enabled=true,playing=false,running=false,run=0,timer=null,saving=Promise.resolve();
-let narratorPage=null,shownKey='',boxes=[],lastScrollByUser=-SCROLL_GRACE_MS;
+let narratorPage=null,shownKey='',paragraphKey='',boxes=[],textRanges=[],lastScrollByUser=-SCROLL_GRACE_MS;
 const warned=new Set();
 
 function paintButton(){
@@ -15,41 +15,49 @@ function paintButton(){
 }
 function clear(){
   boxes.forEach(box=>box.remove());boxes=[];
+  textRanges=[];
   if(window.CSS&&CSS.highlights)CSS.highlights.delete(NAME);
   shownKey='';
+  paragraphKey='';
 }
 function warnOnce(key,message){if(!warned.has(key)){warned.add(key);toast(message)}}
 
 /* ---------- drawing ---------- */
 function drawBoxes(r){
   const wrap=content.querySelector('.pdf-page-wrap');
-  if(!wrap||Number(wrap.dataset.page)!==r.page||!r.rects.length){clear();return null}
-  while(boxes.length>r.rects.length)boxes.pop().remove();
-  r.rects.forEach((rect,i)=>{
-    const [x0,y0,x1,y1]=rect;
-    let box=boxes[i];
-    if(!box){box=document.createElement('div');box.className='narrator-hl';box.setAttribute('aria-hidden','true');boxes[i]=box}
-    // Glide along one printed line; jump (no flying box) to a new line or page.
-    box.classList.toggle('glide',box.parentNode===wrap&&Math.abs(Number(box.dataset.y)-y0)<(y1-y0)*0.6);
-    box.dataset.y=y0;
-    box.style.left=`calc(${x0*100}% - 2px)`;box.style.width=`calc(${(x1-x0)*100}% + 4px)`;
-    box.style.top=`${y0*100}%`;box.style.height=`${(y1-y0)*100}%`;
-    if(box.parentNode!==wrap)wrap.append(box);
-  });
+  if(!wrap||Number(wrap.dataset.page)!==r.page||!r.rects.length)return null;
   const image=wrap.querySelector('img');
-  if(!image||!image.complete||!image.naturalWidth)return null;      // not laid out yet: retry next poll
+  if(!image||!image.complete||!image.naturalWidth)return null;      // retry next poll once the page is laid out
+
+  // Add permanent boxes for this word. Never move or reuse a box from an earlier word.
+  r.rects.forEach(rect=>{
+    const [x0,y0,x1,y1]=rect;
+    const box=document.createElement('div');
+    box.className='narrator-hl';
+    box.setAttribute('aria-hidden','true');
+    box.style.left=`calc(${x0*100}% - 2px)`;
+    box.style.width=`calc(${(x1-x0)*100}% + 4px)`;
+    box.style.top=`${y0*100}%`;
+    box.style.height=`${(y1-y0)*100}%`;
+    wrap.append(box);
+    boxes.push(box);
+  });
+
   const [x0,y0,x1,y1]=r.rects[0];
-  // Where the word is going to be (a gliding box is still on its way there).
   return ()=>{const page=wrap.getBoundingClientRect();return {top:page.top+y0*page.height,bottom:page.top+y1*page.height,
     left:page.left+x0*page.width,right:page.left+x1*page.width,height:(y1-y0)*page.height}};
 }
 function drawText(r){
   const holder=content.querySelector('[data-text-page]');
   const node=holder&&holder.firstChild;
-  if(!node||Number(holder.dataset.textPage)!==r.page||!r.ranges.length||!(window.CSS&&CSS.highlights)){clear();return null}
+  if(!node||Number(holder.dataset.textPage)!==r.page||!r.ranges.length||!(window.CSS&&CSS.highlights))return null;
   const ranges=r.ranges.filter(([a,b])=>b<=node.length).map(([a,b])=>{const range=new Range();range.setStart(node,a);range.setEnd(node,b);return range});
-  if(!ranges.length){clear();return null}
-  CSS.highlights.set(NAME,new Highlight(...ranges));
+  if(!ranges.length)return null;
+
+  // CSS.highlights.set replaces the previous Highlight object, so include all
+  // ranges collected in this paragraph whenever a new word is added.
+  textRanges.push(...ranges);
+  CSS.highlights.set(NAME,new Highlight(...textRanges));
   return ()=>ranges[0].getBoundingClientRect();
 }
 
@@ -66,8 +74,9 @@ function keepInView(rect){
 async function followPage(page){
   // Turn the page only when the voice moves to another one, so browsing ahead is possible meanwhile.
   if(page===narratorPage)return;
+  const previousPage=narratorPage;
   narratorPage=page;
-  if(page===currentPage)return;
+  if(page===currentPage){if(previousPage!==null)clear();return}
   clear();
   await goToPage(page+1);
   content.scrollTop=0;content.scrollLeft=0;
@@ -75,14 +84,26 @@ async function followPage(page){
 
 async function show(r,token){
   if(!activeBook||String(activeBook.id)!==r.book){clear();return}
-  if(r.page===undefined||r.page===null){clear();return}     // silence or not started: nothing marked
+  // A short silence between words/phrases is still inside the same paragraph.
+  // Keep the words already read visible until a new paragraph is reported.
+  if(r.page===undefined||r.page===null)return;
   await followPage(r.page);
   if(token!==run)return;
+
   if(r.untimed){clear();warnOnce('untimed','This voice did not report word timing, so there is nothing to highlight.');return}
-  if(r.pending){clear();return}
-  if(r.unavailable){clear();warnOnce(`${r.book}:${r.page}`,`Highlight is not available on page ${r.page+1}: no word positions.`);return}
+
+  // The narrator's key is "paragraphIndex:characterStart". Its first part is
+  // stable across every word in one paragraph and changes at the next paragraph.
+  const paragraph=String(r.segment??String(r.key||'').split(':',1)[0]);
+  if(!paragraph)return;
+  if(paragraph!==paragraphKey){clear();paragraphKey=paragraph}
+
+  if(r.pending)return;                                      // keep earlier words while positions are prepared
+  if(r.unavailable){warnOnce(`${r.book}:${r.page}`,`Highlight is not available on page ${r.page+1}: no word positions.`);return}
+  if(!r.key||r.key===shownKey)return;                        // one mark per spoken word, not per polling tick
+
   const rect=r.kind==='text'?drawText(r):drawBoxes(r);
-  if(!rect||r.key===shownKey)return;                          // scroll once per new word
+  if(!rect)return;                                           // retry this word next poll if the page is not ready
   shownKey=r.key;
   keepInView(rect);
 }
