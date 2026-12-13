@@ -122,25 +122,34 @@
 
       <div class="content">
         <div class="card" style="max-width:520px">
-          <div class="sectionrow">
-            <h3>Voice</h3>
-            <span class="count">Edge TTS · online</span>
-          </div>
-
-          <div class="voiceitem">
-            <div>
-              <strong>English</strong>
-              <small>Guy · en-US-GuyNeural</small>
+          <div class="sectionrow"><h3>Voice</h3><span class="count" id="voiceEngineStatus">Checking voice engine…</span></div>
+          <div class="voice-setting-row">
+            <label for="voiceChoice">English voice</label>
+            <div class="voice-choice-controls">
+              <select class="smallselect voice-select" id="voiceChoice" aria-label="English narration voice">
+                <option value="edge_guy">Classic · Guy (online)</option>
+                <option value="heart">Heart · female, US</option><option value="bella">Bella · female, US</option>
+                <option value="nicole">Nicole · female, US</option><option value="liam">Liam · male, US</option>
+                <option value="michael">Michael · male, US</option><option value="onyx">Onyx · male, US</option>
+                <option value="puck">Puck · male, US</option><option value="fable">Fable · male, UK</option>
+              </select>
+              <button class="btn small" id="voicePreview" type="button">▶ Preview</button>
             </div>
           </div>
-
-          <div class="voiceitem">
-            <div>
-              <strong>Persian</strong>
-              <small>Farid · fa-IR-FaridNeural</small>
-            </div>
-          </div>
-
+          <div class="voiceitem"><div><strong>Persian</strong><small>Farid · fa-IR-FaridNeural · selected automatically for Persian text</small></div></div>
+          <div class="footerhint" id="voiceFilesStatus">Checking the existing Heshbil voice files…</div>
+          <div class="divider"></div>
+          <div class="sectionrow"><h3>Engine</h3><span class="count">Kokoro · local</span></div>
+          <div class="voice-setting-row"><label for="kokoroMode">Generation mode</label>
+            <select class="smallselect" id="kokoroMode"><option value="standard">Standard</option><option value="streaming">Streaming</option></select></div>
+          <div class="voice-setting-row"><label for="kokoroQuality">Voice model</label>
+            <select class="smallselect" id="kokoroQuality"><option value="standard">Standard quality</option><option value="light">Light (smaller model)</option></select></div>
+          <div class="voice-setting-row"><label for="kokoroCpuPower">CPU performance</label>
+            <select class="smallselect" id="kokoroCpuPower">
+              <option>Silent (1 CPU thread + power saving)</option><option>Quiet (2 CPU threads)</option>
+              <option>Balanced (4 CPU threads)</option><option>Fast (all CPU threads)</option>
+            </select></div>
+          <div class="footerhint" id="kokoroModeHint">Standard prepares a complete segment. Streaming plays batches as Kokoro generates them. Engine settings apply to the next playback session.</div>
           <div class="divider"></div>
 
           <div class="sectionrow">

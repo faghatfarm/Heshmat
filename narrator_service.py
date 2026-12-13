@@ -13,6 +13,7 @@ import unicodedata
 import pymupdf as fitz
 
 from pdf_text import extract_native_page_text
+from kokoro_engine import KokoroEngine, VOICE_CHOICES, VOICE_BY_KEY, CPU_PROFILES, DEFAULT_CPU_PROFILE
 
 VOICES = {"en": "en-US-GuyNeural", "fa": "fa-IR-FaridNeural"}
 
@@ -88,6 +89,19 @@ class NarratorService:
 
     def __init__(self, backend, synth=edge_synthesize, player_factory=None, ocr=None, smart=None):
         self.backend, self.synth, self.player_factory = backend, synth, player_factory
+        settings = backend.get_settings()
+        self.voice_key = str(settings.get("voice_key", "edge_guy"))
+        if self.voice_key not in VOICE_BY_KEY: self.voice_key = "edge_guy"
+        self.kokoro_method = settings.get("kokoro_method", "engine")
+        if self.kokoro_method not in ("engine", "stream"): self.kokoro_method = "engine"
+        self.kokoro_model = settings.get("kokoro_model", "standard")
+        if self.kokoro_model not in ("standard", "light"): self.kokoro_model = "standard"
+        self.kokoro_cpu_power = settings.get("kokoro_cpu_power", DEFAULT_CPU_PROFILE)
+        if self.kokoro_cpu_power not in CPU_PROFILES: self.kokoro_cpu_power = DEFAULT_CPU_PROFILE
+        self._kokoro = KokoroEngine(backend.heshbil_data_dir, backend.heshmat_data_dir)
+        self._kokoro.configure(self.kokoro_model, self.kokoro_cpu_power)
+        self._kokoro_broken = False
+        self._preview = False
         # ocr: OcrService (OCR text + one-page-ahead background OCR); smart: SmartPauseStore.
         # Without them (or for EPUB/TXT/DOCX) the narrator behaves exactly as before.
         self.ocr, self.smart = ocr, smart
@@ -210,6 +224,8 @@ class NarratorService:
     def play(self, page):
         with self._lock:
             self.stop()
+            self._kokoro.configure(self.kokoro_model, self.kokoro_cpu_power)
+            self._kokoro_broken = False
             try:
                 from narrator import LivePlayer, Narration
                 with self.backend._lock:
@@ -258,10 +274,12 @@ class NarratorService:
                 self._highlight = self._new_highlight(pdf_open)
                 if paragraphs:
                     self._register(0, paragraphs, self._pages[0])
+                self._preview = False
                 session = Narration(
-                    paragraphs, 0, self.synth,
-                    lambda text: VOICES["fa" if is_persian(text) else "en"],
+                    paragraphs, 0, self._synthesize, self._voice_id_for,
                     lambda: self.speed, player_factory=self.player_factory or LivePlayer,
+                    engine_failed=self._engine_failed,
+                    stream_synth=(self._stream_synthesize if self.kokoro_method == "stream" else None),
                     volume=self.volume, wait_for_more=True, segment_cues=cues)
                 session.start()
             except Exception as exc:
@@ -431,6 +449,67 @@ class NarratorService:
                 session.stop()
             return {"ok": True, "state": "stopped"}
 
+    def _voice_id_for(self, text):
+        if is_persian(text): return VOICES["fa"]
+        choice = VOICE_BY_KEY.get(self.voice_key, VOICE_BY_KEY["edge_guy"])
+        if choice["engine"] == "kokoro" and not self._kokoro_broken:
+            return f"kokoro:{choice['voice']}:{choice['lang']}"
+        return VOICES["en"]
+
+    def _synthesize(self, text, voice_id, speed):
+        if str(voice_id).startswith("kokoro:"):
+            _tag, voice, lang = str(voice_id).split(":", 2)
+            return self._kokoro.synthesize(text, voice, speed, lang)
+        return self.synth(text, voice_id, speed)
+
+    def _stream_synthesize(self, text, voice_id, speed):
+        if not str(voice_id).startswith("kokoro:"):
+            raise RuntimeError("Kokoro streaming was requested for a non-Kokoro voice.")
+        _tag, voice, lang = str(voice_id).split(":", 2)
+        yield from self._kokoro.synthesize_stream(text, voice, speed, lang)
+
+    def _engine_failed(self, exc, voice_id):
+        if str(voice_id).startswith("kokoro:"):
+            self._kokoro_broken = True
+            self._note = "Kokoro failed; continuing with Classic Guy."
+            return True
+        return False
+
+    def voice_settings(self):
+        return {"ok": True, "voices": VOICE_CHOICES, "voice_key": self.voice_key,
+                "kokoro_method": self.kokoro_method, "kokoro_model": self.kokoro_model,
+                "kokoro_cpu_power": self.kokoro_cpu_power, "kokoro": self._kokoro.status(),
+                "persian_voice": "Farid · fa-IR-FaridNeural"}
+
+    def preview_voice(self):
+        with self._lock:
+            self.stop()
+            self._kokoro.configure(self.kokoro_model, self.kokoro_cpu_power)
+            try:
+                from narrator import LivePlayer, Narration
+                self._preview = True
+                self._kokoro_broken = False
+                self._page_count = 1
+                self._pages = [0]
+                self._pdf_mode = False
+                session = Narration(
+                    ["Hello. This is a preview of the selected Heshmat voice."], 0,
+                    self._synthesize, self._voice_id_for, lambda: self.speed,
+                    player_factory=self.player_factory or LivePlayer,
+                    engine_failed=self._engine_failed,
+                    stream_synth=(self._stream_synthesize if self.kokoro_method == "stream" else None),
+                    volume=self.volume, wait_for_more=False)
+                session.start()
+                self._session = session
+                return self.status()
+            except Exception as exc:
+                self._preview = False
+                return {"ok": False, "error": str(exc)}
+
+    def shutdown_voice_engine(self):
+        self._kokoro.shutdown()
+        return {"ok": True}
+
     def set_option(self, name, value):
         with self._lock:
             if name == "speed":
@@ -439,8 +518,29 @@ class NarratorService:
                     self._session.set_speed(self.speed)
             elif name == "volume":
                 self.volume = max(0.0, min(1.0, float(value)))
-                if self._session:
-                    self._session.set_volume(self.volume)
+                if self._session: self._session.set_volume(self.volume)
+            elif name == "voice":
+                key = str(value)
+                if key not in VOICE_BY_KEY: return {"ok": False, "error": "Unknown voice selection."}
+                self.voice_key = key; self._kokoro_broken = False
+                self.backend.save_setting("voice_key", key)
+            elif name == "engine_mode":
+                mode = str(value)
+                if mode not in ("standard", "streaming"): return {"ok": False, "error": "Unknown generation mode."}
+                self.kokoro_method = "stream" if mode == "streaming" else "engine"
+                self.backend.save_setting("kokoro_method", self.kokoro_method)
+            elif name == "model_quality":
+                quality = str(value)
+                if quality not in ("standard", "light"): return {"ok": False, "error": "Unknown model quality."}
+                self.kokoro_model = quality
+                if self._session is None: self._kokoro.configure(quality, self.kokoro_cpu_power)
+                self.backend.save_setting("kokoro_model", quality)
+            elif name == "cpu_power":
+                profile = str(value)
+                if profile not in CPU_PROFILES: return {"ok": False, "error": "Unknown CPU profile."}
+                self.kokoro_cpu_power = profile
+                if self._session is None: self._kokoro.configure(self.kokoro_model, profile)
+                self.backend.save_setting("kokoro_cpu_power", profile)
             else:
                 return {"ok": False, "error": "Unsupported option."}
             return {"ok": True}
@@ -484,6 +584,9 @@ class NarratorApiMixin:
     def narrator_status(self): return self._narrator.status()
     def narrator_position(self): return self._narrator.position()
     def narrator_highlight(self, enabled=None): return self._narrator.set_highlight(enabled)
+    def narrator_voice_settings(self): return self._narrator.voice_settings()
+    def narrator_preview_voice(self): return self._narrator.preview_voice()
+    def narrator_shutdown_voice_engine(self): return self._narrator.shutdown_voice_engine()
 
     def open_book(self, book_id):
         if str(book_id) != self._backend._open_book_id:

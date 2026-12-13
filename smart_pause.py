@@ -52,12 +52,12 @@ def _split_long_text(text, max_chars=1800):
 
 # ---- extracted from Heshbil app.py: hyphen..safe_pause ----
 _PDF_LINE_END_HYPHEN_RE = re.compile(
-    r"(?P<left>[^\W\d_]{2,})(?P<hyphen>[-\u00ad\u2010])[ \t]*\n[ \t]*(?P<right>[^\W\d_]+)",
+    r"(?P<left>[^\W\d_]{2,})(?P<hyphen>[-\u00ad\u2010-\u2014\u2212])"
+    r"(?P<gap>[ \t]*(?:\n[ \t]*|[ \t]+))(?P<right>[^\W\d_]+)",
     flags=re.UNICODE,
 )
-# A line break can occur immediately after a real compound hyphen too. Keep
-# common lexical compounds intact; ordinary typesetting breaks (prod-\nuct,
-# fish-\ning, inter-\nnational) are joined for speech.
+# These are lexical compounds, not words broken by typesetting. Preserve their
+# hyphen when a PDF happens to wrap immediately after it.
 _PDF_KEEP_HYPHENATED_BREAKS = frozenset({
     "well-known", "long-term", "short-term", "high-quality", "low-cost",
     "part-time", "full-time", "half-time", "self-esteem", "first-class",
@@ -70,13 +70,12 @@ _PDF_KEEP_HYPHENATED_BREAKS = frozenset({
 
 
 def repair_pdf_line_end_hyphenation(text):
-    """Join words broken by a printed line-end hyphen for narration only.
+    """Repair words split at PDF/OCR line endings for narration only.
 
-    This runs before whitespace normalization, while OCR line breaks still
-    exist. Soft hyphens are always discretionary and removed at line breaks.
-    Ordinary hyphens are joined only when the continuation begins with a
-    lowercase (or uncased-script) letter. Common real hyphenated compounds
-    remain hyphenated. The source PDF/OCR cache is never modified.
+    Handles hard/soft/nonbreaking/dash-like hyphens, optional OCR whitespace
+    around the line break, and OCR that has flattened a line break to one space
+    after an ALL-CAPS fragment (e.g. ``EMO- tional``). It deliberately does not
+    alter the cached PDF/OCR text. Known lexical compounds retain their hyphen.
     """
     if not text:
         return ""
@@ -86,16 +85,27 @@ def repair_pdf_line_end_hyphenation(text):
     def replace(match):
         left = match.group("left")
         hyphen = match.group("hyphen")
+        gap = match.group("gap")
         right = match.group("right")
         candidate = f"{left}-{right}".casefold()
+
+        # Soft hyphens are discretionary. A known compound keeps its hyphen.
         if hyphen != "\u00ad" and candidate in _PDF_KEEP_HYPHENATED_BREAKS:
             return f"{left}-{right}"
+
         first = right[0]
-        # Arabic/Persian and many other scripts have no upper/lower case.
         is_lower_or_uncased = first.islower() or not first.isupper()
-        if hyphen == "\u00ad" or is_lower_or_uncased:
+        has_line_break = "\n" in gap
+
+        # A true line break followed by lowercase/uncased text is a normal
+        # typesetting split. Also handle OCR engines that flatten the line break
+        # to a space, but only when the fragment before the hyphen is ALL CAPS.
+        flattened_caps_split = bool(gap and "\n" not in gap and left.isupper()
+                                    and first.islower())
+        if hyphen == "\u00ad" or (has_line_break and is_lower_or_uncased) or flattened_caps_split:
             return left + right
-        # A capital after the line break is likely a new word/sentence.
+
+        # A capitalized continuation is more likely a new sentence/word.
         return f"{left}{hyphen} {right}"
 
     previous = None

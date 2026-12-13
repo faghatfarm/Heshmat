@@ -733,3 +733,17 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 .darkmode ::highlight(heshmat-narrator){background-color:rgba(72,176,135,.32)}
 .paper.pdf-theme-dark ::highlight(heshmat-narrator){background-color:rgba(96,196,152,.36)}
 .paper.pdf-theme-sepia ::highlight(heshmat-narrator){background-color:rgba(207,146,48,.36)}
+
+
+/* Heshmat voice and engine settings */
+.voice-setting-row{display:grid;grid-template-columns:145px minmax(0,1fr);align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:11px}
+.voice-setting-row label{color:var(--ink)}
+.voice-choice-controls{display:flex;align-items:center;gap:7px;min-width:0}
+.voice-select{flex:1;min-width:0}
+.voice-setting-row .smallselect{max-width:100%;min-width:0}
+.btn.small{height:30px;padding:0 10px;white-space:nowrap}
+#voiceFilesStatus,#kokoroModeHint{line-height:1.55}
+@media(max-width:720px){.voice-setting-row{grid-template-columns:1fr;gap:5px}.voice-choice-controls{width:100%}}
+.darkmode .voice-setting-row{border-color:var(--line)}
+.darkmode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink);border-color:var(--line2)}
+.sepiaMode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink)}

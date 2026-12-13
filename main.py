@@ -62,6 +62,7 @@ def main():
         webview.start(debug="--debug" in sys.argv)
     finally:
         api.narrator_stop()
+        api.narrator_shutdown_voice_engine()
         api.ocr_shutdown()
         backend.shutdown()
 

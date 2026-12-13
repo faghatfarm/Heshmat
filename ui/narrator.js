@@ -37,5 +37,34 @@ function option(id,out,name,format){
 }
 option('narratorSpeed','narratorSpeedValue','speed',v=>v.toFixed(2).replace(/0$/,'')+'×');
 option('narratorVolume','narratorVolumeValue','volume',v=>Math.round(v*100)+'%');
-document.querySelector('.nav[data-page="audio"]').addEventListener('click',poll);
+async function loadVoiceSettings(){
+ try{
+  const r=await callApi('narrator_voice_settings');if(!r?.ok)return;
+  $('voiceChoice').value=r.voice_key||'edge_guy';
+  $('kokoroMode').value=r.kokoro_method==='stream'?'streaming':'standard';
+  $('kokoroQuality').value=r.kokoro_model||'standard';
+  $('kokoroCpuPower').value=r.kokoro_cpu_power||'Quiet (2 CPU threads)';
+  const k=r.kokoro||{};
+  $('voiceEngineStatus').textContent=k.ready?'Kokoro ready':'Kokoro not ready';
+  $('voiceFilesStatus').textContent=k.ready
+   ?`Kokoro models detected · ${k.model} · shared Heshbil files`
+   :(!k.model_ready?`Kokoro model files not found in ${k.voices_path||'the Heshbil voices folder'}.`
+     :'Kokoro Python packages were not found in the isolated environments.');
+ }catch(e){$('voiceEngineStatus').textContent='Voice status unavailable'}
+}
+async function setVoiceOption(name,value){
+ try{const r=await callApi('narrator_set',name,value);if(!r?.ok)throw new Error(r?.error||'Could not save setting.');toast('Voice setting saved.')}
+ catch(e){toast(e.message)}
+}
+$('voiceChoice').addEventListener('change',()=>setVoiceOption('voice',$('voiceChoice').value));
+$('kokoroMode').addEventListener('change',()=>setVoiceOption('engine_mode',$('kokoroMode').value));
+$('kokoroQuality').addEventListener('change',()=>setVoiceOption('model_quality',$('kokoroQuality').value));
+$('kokoroCpuPower').addEventListener('change',()=>setVoiceOption('cpu_power',$('kokoroCpuPower').value));
+$('voicePreview').addEventListener('click',async()=>{
+ if(state!=='stopped'){toast('Stop narration before previewing a voice.');return}
+ try{const r=await callApi('narrator_preview_voice');if(r?.state)show(r);else if(r?.error)toast(r.error)}
+ catch(e){toast(e.message)}
+});
+window.addEventListener('pywebviewready',loadVoiceSettings);
+document.querySelector('.nav[data-page="audio"]').addEventListener('click',()=>{poll();loadVoiceSettings()});
 })();
