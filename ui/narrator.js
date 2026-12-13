@@ -15,6 +15,7 @@ function show(r){
   if(r.error)toast(r.error);
   clearTimeout(timer);
   if(active)timer=setTimeout(poll,500);
+  document.dispatchEvent(new CustomEvent('heshmat:narrator',{detail:{state}}));
 }
 async function poll(){if(busy)return;try{const r=await callApi('narrator_status');if(!busy)show(r)}catch(e){toast(e.message)}}
 async function act(name,...args){

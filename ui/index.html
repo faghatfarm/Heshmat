@@ -70,6 +70,15 @@
             </svg>
           </button>
 
+          <button type="button" class="highlight-trigger is-on" id="highlightToggle"
+                  aria-pressed="true" title="Highlight: on" aria-label="Highlight spoken words">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14.5 4.5l5 5-8 8H7v-4.5z"></path>
+              <path d="M12 7l5 5"></path>
+              <path d="M4 21h16"></path>
+            </svg>
+          </button>
+
           <div class="volume-control">
             <button type="button" class="volume-trigger"
                     aria-label="Volume" title="Volume">
@@ -212,6 +221,7 @@
 <div class="toast" id="toast" hidden></div>
 <script src="app.js"></script>
 <script src="narrator.js"></script>
+<script src="narrator_highlight.js"></script>
 <script src="smart_pause.js"></script>
 <script src="ocr.js"></script>
 <script src="page_thumbnails.js"></script>

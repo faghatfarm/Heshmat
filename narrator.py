@@ -20,12 +20,14 @@ nothing about the window, so it can be tested without a screen or speakers.
 import re
 import time
 import queue
+import bisect
 import threading
 
 import numpy as np
 
 SAMPLE_RATE = 24000
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
+WORD_HOLD_SECONDS = 0.6   # a spoken word stays marked this long into a pause inside one utterance
 
 _SPEAKABLE = re.compile(r"[^\W_]")
 _SENTENCE_END_CHARS = frozenset(".!?…؟۔")
@@ -220,7 +222,7 @@ def resample_linear(samples, rate_in, rate_out=SAMPLE_RATE):
 def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
                           frame_ms=10, keep_head_ms=20, keep_tail_ms=50,
                           min_edge_silence_ms=70, max_head_trim_ms=450,
-                          max_tail_trim_ms=1200, fade_ms=3):
+                          max_tail_trim_ms=1200, fade_ms=3, return_start=False):
     """Remove Edge TTS's encoder/service padding from the OUTSIDE of one utterance.
 
     Edge TTS MP3 utterances commonly contain about 0.15-0.20 s of leading and
@@ -232,18 +234,23 @@ def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
 
     This helper is called for Edge/online voices only. Kokoro output and the
     explicit PCM silence chunks created by Smart Reading are left unchanged.
+
+    With ``return_start=True`` the result is ``(audio, samples_cut_from_the_start)``.
     """
+    def done(value, start=0):
+        return (value, start) if return_start else value
+
     audio = np.asarray(samples, dtype=np.float32)
     if audio.ndim > 1:
         audio = audio.mean(axis=1).astype(np.float32, copy=False)
     audio = audio.reshape(-1)
     rate = max(1, int(rate))
     if len(audio) < int(rate * 0.15):
-        return audio
+        return done(audio)
     peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
     # Do not apply a fixed absolute threshold to near-silent/very quiet material.
     if not np.isfinite(peak) or peak < max(0.02, float(threshold) * 4.0):
-        return audio
+        return done(audio)
 
     frame_samples = max(1, int(round(rate * max(1, int(frame_ms)) / 1000.0)))
     frame_count = (len(audio) + frame_samples - 1) // frame_samples
@@ -256,7 +263,7 @@ def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
     rms = np.sqrt(np.mean(frames * frames, axis=1))
     active = np.flatnonzero(rms >= float(threshold))
     if active.size == 0:
-        return audio
+        return done(audio)
 
     first_sample = int(active[0]) * frame_samples
     last_sample = min(len(audio), (int(active[-1]) + 1) * frame_samples)
@@ -277,9 +284,9 @@ def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
         end = max(candidate, earliest_allowed_end)
 
     if start <= 0 and end >= len(audio):
-        return audio
+        return done(audio)
     if end - start < int(rate * 0.08):
-        return audio
+        return done(audio)
 
     trimmed = audio[start:end].copy()
     fade_samples = min(int(rate * max(0, fade_ms) / 1000.0), len(trimmed) // 2)
@@ -288,7 +295,42 @@ def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
         fade_out = np.linspace(1.0, 0.0, fade_samples, endpoint=True, dtype=np.float32)
         trimmed[:fade_samples] *= fade_in
         trimmed[-fade_samples:] *= fade_out
-    return trimmed
+    return done(trimmed, start)
+
+
+def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RATE):
+    """Turn the voice engine's word boundaries into [first_sample, last_sample, char_start, char_end].
+
+    ``words`` is ``[(start_seconds, duration_seconds, word)]`` measured on the engine's own
+    audio and ``trimmed_start`` is the number of leading samples cut from that audio. Character
+    positions are inside ``normalize_text(paragraph)``; ``piece_start`` is where this piece
+    begins there. Words are matched in order, so a repeated word is never matched twice.
+    A word that cannot be found in the text is skipped, never guessed.
+    """
+    marks, cursor = [], 0
+    lowered = piece.lower()
+    for seconds, duration, word in words or ():
+        word = str(word or "").strip()
+        if not word:
+            continue
+        found = piece.find(word, cursor)
+        if found < 0 and len(lowered) == len(piece):
+            found = lowered.find(word.lower(), cursor)
+        if found < 0 or found - cursor > 80:
+            continue
+        cursor = found + len(word)
+        first = int(round(float(seconds) * rate)) - trimmed_start
+        last = int(round((float(seconds) + float(duration)) * rate)) - trimmed_start
+        first = max(0, min(length, first))
+        marks.append([first, max(first, min(length, last)), piece_start + found, piece_start + cursor])
+    return marks
+
+
+def _scale_marks(marks, factor, pivot=0):
+    """Word positions after the audio behind ``pivot`` was re-timed by ``factor``."""
+    def move(value):
+        return value if value <= pivot else int(round(pivot + (value - pivot) / factor))
+    return [[move(first), move(last), a, b] for first, last, a, b in marks]
 
 
 def time_stretch(samples, factor, frame=1024, tolerance=320):
@@ -335,7 +377,8 @@ def time_stretch(samples, factor, frame=1024, tolerance=320):
 # --------------------------------------------------------------------------
 class Chunk:
     """A piece of audio that belongs to paragraph number `para`."""
-    __slots__ = ("samples", "original", "orig_speed", "speed", "para", "text", "start", "length", "is_silence")
+    __slots__ = ("samples", "original", "orig_speed", "speed", "para", "text", "start", "length", "is_silence",
+                 "marks", "base_marks")
 
     def __init__(self, samples, para, speed=1.0, text="", start=0, length=0, is_silence=False):
         self.samples = np.asarray(samples, dtype=np.float32)
@@ -349,6 +392,10 @@ class Chunk:
         # Silence is queued as real PCM (not a spoken TTS token). Keeping an
         # explicit marker prevents speed changes from running WSOLA over it.
         self.is_silence = bool(is_silence)
+        # Spoken words of this audio, from the voice engine (see word_marks). ``marks``
+        # follows ``samples``; ``base_marks`` follows ``original``.
+        self.marks = []
+        self.base_marks = []
 
 
 class PCMQueue:
@@ -372,6 +419,12 @@ class PCMQueue:
         self.stop_after_para = None
         self.resume_para = None
         self.underruns = 0
+        # Real play position: samples handed to the sound card, and how far the card is
+        # behind (seconds between a callback and its audio being heard; set by LivePlayer).
+        self.consumed = 0
+        self.output_delay = 0.0
+        self._last_take = None
+        self._heard_floor = 0
         self._retarget_lock = threading.Lock()
 
     # ----- producer side
@@ -405,6 +458,33 @@ class PCMQueue:
     def current_para(self):
         chunk = self.current_chunk()
         return None if chunk is None else chunk.para
+
+    def heard(self):
+        """``(chunk, sample)`` that is coming out of the speakers now, or ``None`` before
+        anything has played. It follows the samples the sound card has really taken, minus
+        the card's own output delay, so pausing or running dry freezes it."""
+        with self.lock:
+            if not self.chunks or not self.consumed:
+                return None
+            lag = 0
+            if self.output_delay > 0 and self._last_take:
+                stamp, frames = self._last_take
+                ahead = self.output_delay + frames / self.rate
+                lag = int(max(0.0, min(ahead, ahead - (time.monotonic() - stamp))) * self.rate)
+            heard = max(self._heard_floor, self.consumed - lag)
+            self._heard_floor = heard
+            back = self.consumed - heard
+            idx = min(self.idx, len(self.chunks))
+            pos = self.pos if idx < len(self.chunks) else 0
+            while back > pos and idx > 0:
+                back -= pos
+                idx -= 1
+                pos = len(self.chunks[idx].samples)
+            pos = max(0, pos - back)
+            if idx >= len(self.chunks):
+                idx = len(self.chunks) - 1
+                pos = len(self.chunks[idx].samples)
+            return self.chunks[idx], pos
 
     # ----- sound card side
     def read_into(self, out):
@@ -449,6 +529,9 @@ class PCMQueue:
                 if self.pos >= len(ch.samples):
                     self.idx += 1
                     self.pos = 0
+            if filled:
+                self.consumed += filled
+                self._last_take = (time.monotonic(), filled)
             self._trim_history()
             volume = self.volume
         if volume != 1.0:
@@ -541,12 +624,15 @@ class PCMQueue:
                     if start is None:
                         if here and self.pos > 0:
                             continue                   # playback entered it while we worked
+                        from_original = ch.original is not None
                         ch.samples = new
+                        ch.marks = _scale_marks(ch.base_marks if from_original else ch.marks, factor)
                     else:
                         if not here:
                             continue
                         skip = int((self.pos - start) / factor)
                         ch.samples = np.concatenate([old[:self.pos], new[skip:]])
+                        ch.marks = _scale_marks(ch.marks, factor, pivot=self.pos)
                     ch.speed = new_speed
 
 
@@ -569,6 +655,16 @@ class LivePlayer:
             return False
 
     def _callback(self, outdata, frames, time_info, status):
+        try:
+            delay = time_info.outputBufferDacTime - time_info.currentTime
+        except Exception:
+            delay = 0.0
+        try:
+            if not 0.0 < delay < 1.0:            # some Windows drivers report no usable time
+                delay = float(getattr(self.stream, "latency", 0.0) or 0.0)
+            self.queue.output_delay = max(0.0, min(1.0, delay))
+        except Exception:
+            pass
         try:
             self.queue.read_into(outdata[:, 0])
         except Exception:
@@ -657,6 +753,29 @@ class Narration:
         self.stop_event.set()
         self.queue.finished = True
         self.player.stop()
+
+    def current_word(self):
+        """The word being heard: ``(paragraph, char_start, char_end)`` inside
+        ``normalize_text(paragraph)``. ``None`` in silences and before the first word;
+        ``(paragraph, None, None)`` if the voice reported no word timing for this audio."""
+        if self.queue.finished:
+            return None
+        heard = self.queue.heard()
+        if heard is None:
+            return None
+        chunk, position = heard
+        if chunk.is_silence:
+            return None
+        marks = chunk.marks
+        if not marks:
+            return (chunk.para, None, None)
+        index = bisect.bisect_right([mark[0] for mark in marks], position) - 1
+        if index < 0:
+            return None
+        _first, last, start, end = marks[index]
+        if position - last > WORD_HOLD_SECONDS * self.queue.rate:
+            return None
+        return (chunk.para, start, end)
 
     # ----- information
     def current_para(self):
@@ -902,7 +1021,9 @@ class Narration:
             speed = clamp_speed(self.speed_fn())
             started = time.monotonic()
             try:
-                samples, rate = self.synth(piece, voice, speed)
+                made = self.synth(piece, voice, speed)
+                samples, rate = made[0], made[1]
+                words = made[2] if len(made) > 2 else None     # word boundaries, if the engine has them
             except Exception as exc:
                 if exc.__class__.__name__ == "SpeechSkip":
                     return None
@@ -914,13 +1035,17 @@ class Narration:
             # Edge TTS embeds almost a second of fixed head/tail silence in each
             # utterance MP3. Trim only the outer padding before adding Heshbil's
             # user-configured Smart Reading silence. Keep Kokoro untouched.
+            trimmed_start = 0
             if not str(voice).startswith("kokoro:"):
-                samples = trim_edge_tts_padding(samples, SAMPLE_RATE)
+                samples, trimmed_start = trim_edge_tts_padding(samples, SAMPLE_RATE, return_start=True)
             if len(samples) == 0:
                 return None
             if self._pieces_made > 0:
                 self.work_time += time.monotonic() - started
                 self.audio_made += len(samples) / SAMPLE_RATE
             self._pieces_made += 1
-            return Chunk(samples, para_index, speed, piece, start, len(piece))
+            chunk = Chunk(samples, para_index, speed, piece, start, len(piece))
+            chunk.marks = word_marks(piece, words, start, trimmed_start, len(samples))
+            chunk.base_marks = list(chunk.marks)
+            return chunk
         return None

@@ -477,7 +477,7 @@ class HeshmatBackend:
             return {"theme": "light"}
 
     def save_setting(self, key: str, value: Any) -> dict[str, Any]:
-        if key not in {"theme", "pdf_theme_mode"}:
+        if key not in {"theme", "pdf_theme_mode", "narrator_highlight"}:
             return {"ok": False, "error": "Unsupported setting."}
         settings = self.get_settings()
         settings[key] = value

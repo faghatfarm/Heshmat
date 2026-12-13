@@ -32,12 +32,19 @@ def decode_mp3(data):
 
 
 async def _edge_bytes(text, voice_id, rate):
+    """``(mp3_bytes, [(start_seconds, duration_seconds, word)])`` for one utterance."""
     import edge_tts
-    data = bytearray()
-    async for message in edge_tts.Communicate(text, voice_id, rate=rate).stream():
+    data, words = bytearray(), []
+    try:
+        speech = edge_tts.Communicate(text, voice_id, rate=rate, boundary="WordBoundary")
+    except TypeError:                     # edge-tts 6.x: no option, it reports words already
+        speech = edge_tts.Communicate(text, voice_id, rate=rate)
+    async for message in speech.stream():
         if message.get("type") == "audio":
             data += message["data"]
-    return bytes(data)
+        elif message.get("type") == "WordBoundary":     # times are in 100 ns units
+            words.append((message["offset"] / 1e7, message["duration"] / 1e7, message["text"]))
+    return bytes(data), words
 
 
 def edge_synthesize(text, voice_id, speed):
@@ -45,10 +52,10 @@ def edge_synthesize(text, voice_id, speed):
     last_error = None
     for attempt in range(2):
         try:
-            data = asyncio.run(_edge_bytes(text, voice_id, rate))
+            data, words = asyncio.run(_edge_bytes(text, voice_id, rate))
             if not data:
                 raise SpeechSkip("no audio")
-            return decode_mp3(data)
+            return (*decode_mp3(data), words)
         except SpeechSkip:
             raise
         except Exception as exc:
@@ -95,6 +102,13 @@ class NarratorService:
         self._audio_queued = False
         self._note = ""
         self._last_ocr_tick = 0.0
+        # Highlight of the word being spoken (narrator_highlight.py). It only reads.
+        self._highlight = None
+        self._carry_page, self._segment_carry = 0, ("", 0)
+        try:
+            self.highlight_enabled = bool(backend.get_settings().get("narrator_highlight", True))
+        except Exception:
+            self.highlight_enabled = True
 
     def _page_text(self, index):
         with self.backend._lock:
@@ -112,12 +126,15 @@ class NarratorService:
         while self._next_page < self._page_count:
             page = self._next_page
             self._next_page += 1
+            carry, carry_page = self._carry, self._carry_page
             sentences = split_complete_sentences(f"{self._carry} {self._page_text(page)}")
             self._carry = ""
             if sentences and self._next_page < self._page_count and not has_sentence_ending(sentences[-1]):
                 self._carry = sentences.pop()
+                self._carry_page = carry_page if carry and carry in self._carry else page
             text = " ".join(sentences)
             if has_speakable(text):
+                self._segment_carry = (carry, carry_page)
                 return text, page
         return None
 
@@ -136,7 +153,12 @@ class NarratorService:
             if self.ocr.prefetch_state(page) == "pending":
                 return ("pending", page)
             self._segmenter.set_settings(self._smart_settings())
+            carry, carry_page = self._segmenter.carry, self._carry_page
             segments = self._segmenter.segments_for_page(page, first_in_session=not self._audio_queued)
+            kept = self._segmenter.carry
+            if kept != carry:
+                self._carry_page = carry_page if carry and carry in kept else page
+            self._segment_carry = (carry, carry_page)
             self._next_page += 1
             if segments:
                 self._audio_queued = True
@@ -166,7 +188,9 @@ class NarratorService:
                 session.close_input()
                 return True
             if result[0] == "segments":
+                first_index = len(self._pages)
                 self._pages.extend([result[3]] * len(result[1]))
+                self._register(first_index, result[1], result[3])
                 session.append_paragraphs(result[1], cues=result[2])
                 self._note, waiting = "", False
                 continue
@@ -196,6 +220,7 @@ class NarratorService:
                     pdf_open = bool(pdf.is_open)
                 self._next_page = max(0, min(int(page), self._page_count - 1))
                 self._carry = ""
+                self._carry_page, self._segment_carry = self._next_page, ("", 0)
                 self._pdf_mode = bool(self.ocr is not None and pdf_open and self.ocr.has_book())
                 paragraphs, cues = [], []
                 if self._pdf_mode:
@@ -221,6 +246,9 @@ class NarratorService:
                         return {"ok": False, "error": "No readable text found. Scanned pages need OCR."}
                     paragraphs = [first[0]]
                     self._pages = [first[1]]
+                self._highlight = self._new_highlight(pdf_open)
+                if paragraphs:
+                    self._register(0, paragraphs, self._pages[0])
                 session = Narration(
                     paragraphs, 0, self.synth,
                     lambda text: VOICES["fa" if is_persian(text) else "en"],
@@ -260,7 +288,73 @@ class NarratorService:
                     session.close_input()
                     return
                 self._pages.append(segment[1])
+                self._register(len(self._pages) - 1, [segment[0]], segment[1])
                 session.append_paragraphs([segment[0]])
+
+    # ---- highlight of the spoken word
+    def _new_highlight(self, pdf_open):
+        """A tracker for the session being started. Highlighting must never stop narration."""
+        try:
+            from narrator_highlight import HighlightTracker, PdfWords, TextWords
+            if not pdf_open:
+                return HighlightTracker(TextWords(self.backend._text_pages))
+            with self.backend._lock:
+                path = self.backend._pdf_service.path
+            return HighlightTracker(PdfWords(self.backend, path, self.ocr if self._pdf_mode else None))
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    def _register(self, first_index, texts, page):
+        """Tell the highlighter which page each new segment belongs to."""
+        tracker = self._highlight
+        if tracker is None:
+            return
+        try:
+            carry, carry_page = self._segment_carry
+            for number, text in enumerate(texts):
+                if number == 0:
+                    tracker.add(first_index, text, page, carry_page, carry)
+                else:
+                    tracker.add(first_index + number, text, page)
+            if self.highlight_enabled:
+                tracker.prepare(page)
+        except Exception:
+            traceback.print_exc()
+
+    def position(self):
+        """Where the word being heard is. Polled by the UI several times a second, so it
+        does not take the service lock (the feed thread may be busy reading the next page)."""
+        session, tracker = self._session, self._highlight
+        if session is None or tracker is None or session.stop_event.is_set() or session.queue.finished:
+            return {"ok": True, "active": False, "enabled": self.highlight_enabled}
+        result = {"ok": True, "active": True, "enabled": self.highlight_enabled,
+                  "book": str(self._book_id), "paused": bool(session.queue.paused)}
+        if not self.highlight_enabled:
+            return result
+        try:
+            word = session.current_word()
+            if word is None:
+                return result
+            segment, start, end = word
+            if start is None:                 # this voice sent no word timing: never guess
+                result["untimed"] = True
+                if segment < len(self._pages):
+                    result["page"] = self._pages[segment]
+                return result
+            found = tracker.locate(segment, start, end)
+            if found:
+                result.update(found, key=f"{segment}:{start}")
+        except Exception:
+            traceback.print_exc()
+        return result
+
+    def set_highlight(self, enabled=None):
+        """Read (``None``) or change the Highlight switch. Playback is not touched."""
+        if enabled is not None:
+            self.highlight_enabled = bool(enabled)
+            self.backend.save_setting("narrator_highlight", self.highlight_enabled)
+        return {"ok": True, "enabled": self.highlight_enabled}
 
     def toggle_pause(self):
         with self._lock:
@@ -271,6 +365,7 @@ class NarratorService:
     def stop(self):
         with self._lock:
             session, self._session = self._session, None
+            self._highlight = None
             self._error = ""
             self._note = ""
             if self._pdf_mode and self.ocr is not None:
@@ -331,6 +426,8 @@ class NarratorApiMixin:
     def narrator_stop(self): return self._narrator.stop()
     def narrator_set(self, name, value): return self._narrator.set_option(name, value)
     def narrator_status(self): return self._narrator.status()
+    def narrator_position(self): return self._narrator.position()
+    def narrator_highlight(self, enabled=None): return self._narrator.set_highlight(enabled)
 
     def open_book(self, book_id):
         if str(book_id) != self._backend._open_book_id:
