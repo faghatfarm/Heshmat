@@ -376,13 +376,29 @@ def merge_page_ocr_update(page_number: int, old_text: str, new_ocr_text: str,
 
 
 def merge_distinct_ocr_lines(primary: str, secondary: str) -> str:
-    """Keep the preferred OCR/native order while adding unique lines from the other source."""
-    primary_lines = [line.strip() for line in str(primary or "").splitlines() if line.strip()]
-    secondary_lines = [line.strip() for line in str(secondary or "").splitlines() if line.strip()]
-    kept = list(primary_lines)
-    normalized = [re.sub(r"[^\w]", "", line, flags=re.UNICODE).casefold() for line in kept]
-    for line in secondary_lines:
-        key = re.sub(r"[^\w]", "", line, flags=re.UNICODE).casefold()
+    """Keep the preferred text's paragraph spacing while adding unique fallback lines.
+
+    OCR output often contains blank lines that represent real paragraph gaps. The
+    previous implementation discarded those gaps by rebuilding the page from
+    non-empty lines joined with a single newline, leaving Smart Pause with one
+    continuous block. Keep the primary text exactly as recognized and append any
+    unique fallback lines as a separate block.
+    """
+    from difflib import SequenceMatcher
+    primary_text = str(primary or "").strip()
+    secondary_text = str(secondary or "").strip()
+    if not primary_text:
+        return secondary_text
+
+    primary_lines = [line.strip() for line in primary_text.splitlines() if line.strip()]
+    normalized = [re.sub(r"\s+", "", unicodedata.normalize("NFKC", line)).casefold()
+                  for line in primary_lines]
+    extras = []
+    for raw_line in secondary_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        key = re.sub(r"\s+", "", unicodedata.normalize("NFKC", line)).casefold()
         if not key:
             continue
         duplicate = any(
@@ -391,9 +407,12 @@ def merge_distinct_ocr_lines(primary: str, secondary: str) -> str:
             for previous in normalized
         )
         if not duplicate:
-            kept.append(line)
+            extras.append(line)
             normalized.append(key)
-    return "\n".join(kept)
+
+    if not extras:
+        return primary_text
+    return primary_text.rstrip() + "\n\n" + "\n".join(extras)
 
 
 def _line_looks_garbled(line: str) -> bool:

@@ -1,0 +1,33 @@
+HESHMAT - SMART PAUSE PARAGRAPH-BOUNDARY FIX
+
+WHAT THIS FIX DOES
+- Preserves OCR's existing blank paragraph boundaries instead of flattening them during the native/OCR text merge.
+- Restores missing paragraph boundaries for OCR-based PDF narration using actual OCR line geometry.
+- Uses saved PaddleOCR word layout when available.
+- Uses a Tesseract TSV layout pass for the page currently being prepared when no saved geometry exists.
+- Adds paragraph separators only to the narration copy of the page text; the stored OCR text, PDF, search text, and page preview are not modified.
+- Keeps ordinary wrapped lines together, keeps multi-line titles together, and separates real paragraph gaps and column reading-order resets.
+- Does not change narrator voices, playback, Smart Pause settings, OCR engines, or any other feature.
+
+INSTALLATION
+1. Close Heshmat completely.
+2. Extract this ZIP into your existing Heshmat project folder (the folder containing narrator_service.py and smart_pause.py).
+   You may extract it into a subfolder directly inside that project folder.
+3. Run APPLY_SMART_PAUSE_PARAGRAPH_FIX.bat.
+4. Confirm that the installer displays SUCCESS.
+5. Restart Heshmat and test a PDF with several paragraphs. Also test an OCR/scanned PDF.
+
+BACKUP / SAFETY
+- The installer creates timestamped backups of narrator_service.py and ocr_logic.py before editing them.
+- It installs one new local module: smart_pause_geometry.py.
+- It modifies the local narrator_service.py segmenter input and the OCR text merge helper in ocr_logic.py.
+- It does not modify, upload, commit, or push anything to GitHub.
+- It does not change .heshmat OCR caches or your Heshbil data.
+
+OCR FALLBACK
+Tesseract TSV geometry is gathered only for the page currently being queued, not for all pages in the narrator's look-ahead window. Saved PaddleOCR coordinates are reused when available. If no geometry can be obtained, the fix preserves any existing OCR paragraph breaks and otherwise falls back safely to the existing text; narration continues normally.
+
+OPTIONAL REGRESSION TESTS
+From this patch folder, run:
+  python -m unittest discover -s tests -p "test_*.py" -v
+The included tests cover paragraph spacing preservation, OCR geometry mapping, wrapped lines, headings, and column boundaries.
