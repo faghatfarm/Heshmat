@@ -747,3 +747,4 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 .darkmode .voice-setting-row{border-color:var(--line)}
 .darkmode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink);border-color:var(--line2)}
 .sepiaMode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink)}
+#voiceDownload[hidden]{display:none}

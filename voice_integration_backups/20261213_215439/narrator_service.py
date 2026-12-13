@@ -229,8 +229,15 @@ class NarratorService:
                     from smart_pause import PdfPageSegmenter
                     self._start_page = self._cur_page = self._next_page
                     self._audio_queued, self._note, self._last_ocr_tick = False, "", 0.0
-                    self._segmenter = PdfPageSegmenter(self._page_count, self.ocr.page_text, title,
-                                                       self._smart_settings())
+                    from smart_pause_geometry import narration_page_text
+                    self._segmenter = PdfPageSegmenter(
+                        self._page_count,
+                        lambda index: narration_page_text(
+                            self.ocr, index, focus_page=self._next_page
+                        ),
+                        title,
+                        self._smart_settings(),
+                    )
                     self.ocr.begin_session()
                     first = self._collect_pdf()
                     if first[0] == "end":

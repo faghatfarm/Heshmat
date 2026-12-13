@@ -138,6 +138,7 @@
           </div>
           <div class="voiceitem"><div><strong>Persian</strong><small>Farid · fa-IR-FaridNeural · selected automatically for Persian text</small></div></div>
           <div class="footerhint" id="voiceFilesStatus">Checking the existing Heshbil voice files…</div>
+          <button class="btn small mt8" id="voiceDownload" type="button" hidden>Download missing files</button>
           <div class="divider"></div>
           <div class="sectionrow"><h3>Engine</h3><span class="count">Kokoro · local</span></div>
           <div class="voice-setting-row"><label for="kokoroMode">Generation mode</label>
@@ -149,7 +150,7 @@
               <option>Silent (1 CPU thread + power saving)</option><option>Quiet (2 CPU threads)</option>
               <option>Balanced (4 CPU threads)</option><option>Fast (all CPU threads)</option>
             </select></div>
-          <div class="footerhint" id="kokoroModeHint">Standard prepares a complete segment. Streaming plays batches as Kokoro generates them. Engine settings apply to the next playback session.</div>
+          <div class="footerhint" id="kokoroModeHint">Standard prepares a complete segment. Streaming starts playing sentence by sentence while the rest is still being made. Engine settings apply to Kokoro voices from the next Play or Preview.</div>
           <div class="divider"></div>
 
           <div class="sectionrow">
