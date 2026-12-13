@@ -157,6 +157,112 @@ def _join_pdf_span_text(spans, direction=(1.0, 0.0)):
             previous_size = 0.0
     return out.strip()
 
+
+# ---- Smart Pause paragraph indentation support (shared by native PDF layout) ----
+def _sp_line_is_rtl(text):
+    for char in str(text or ""):
+        if "\u0590" <= char <= "\u08ff" or "\ufb1d" <= char <= "\ufdff" or "\ufe70" <= char <= "\ufeff":
+            return True
+        if char.isalpha():
+            return False
+    return False
+
+
+def _sp_line_starts_lowercase(text):
+    for char in str(text or ""):
+        if char.isalpha():
+            return char.islower()
+        if char.isdigit():
+            return False
+    return False
+
+
+def _sp_line_is_dangling(text):
+    words = re.findall(r"[^\W_]+", str(text or ""), flags=re.UNICODE)
+    if not words:
+        return False
+    return words[-1].casefold() in {
+        "a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "with", "from",
+        "and", "or", "but", "as", "into", "upon", "about", "your", "my", "our", "his",
+        "her", "its", "their", "this", "that", "than", "between", "through", "over", "under",
+    }
+
+
+def _sp_line_indent_boundary(lines, index, median_height, page_width, page_height):
+    """Detect an indented first line only when the adjacent rows share one margin."""
+    if index <= 0 or index + 1 >= len(lines):
+        return False
+    previous, current, following = lines[index - 1:index + 2]
+    try:
+        pbox = previous.get("bbox", previous.get("box"))
+        cbox = current.get("bbox", current.get("box"))
+        nbox = following.get("bbox", following.get("box"))
+        px0, py0, px1, py1 = (float(v) for v in pbox)
+        cx0, cy0, cx1, cy1 = (float(v) for v in cbox)
+        nx0, ny0, nx1, ny1 = (float(v) for v in nbox)
+    except (TypeError, ValueError, KeyError):
+        return False
+    ptext, ctext, ntext = (str(previous.get("text") or ""),
+                           str(current.get("text") or ""),
+                           str(following.get("text") or ""))
+    rtl = _sp_line_is_rtl(ctext)
+    if _sp_line_is_rtl(ptext) != rtl or _sp_line_is_rtl(ntext) != rtl:
+        return False
+    p_edge, c_edge, n_edge = ((-px1, -cx1, -nx1) if rtl else (px0, cx0, nx0))
+    baseline_tolerance = max(2.0, median_height * 0.48, page_width * 0.003)
+    indent_threshold = max(2.0, median_height * 0.28, page_width * 0.002)
+    if abs(p_edge - n_edge) > baseline_tolerance:
+        return False
+    if c_edge - max(p_edge, n_edge) < indent_threshold:
+        return False
+    max_gap = max(2.2 * median_height, page_height * 0.018)
+    if cy0 - py1 > max_gap or ny0 - cy1 > max_gap:
+        return False
+    if not ctext.strip() or _sp_line_starts_lowercase(ctext):
+        return False
+    if re.match(r"^\s*(?:[-*+•●▪◦○]|\d{1,3}[.)]|\[[ xX✓✔]?\])\s+", ctext):
+        return False
+    if _sp_line_is_dangling(ptext):
+        return False
+    return True
+
+
+def _sp_words_to_line_records(words):
+    """Group positioned PDF word tuples into line text and physical boxes."""
+    clean = [(float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
+             for w in words if len(w) >= 5 and str(w[4]).strip()]
+    if not clean:
+        return []
+    heights = sorted(max(1.0, w[3] - w[1]) for w in clean)
+    median_h = heights[len(heights) // 2]
+    tolerance = 0.55 * median_h
+    ordered = sorted(clean, key=lambda w: (w[1] + w[3]) / 2)
+    rows, current, current_mean = [], [], 0.0
+    for word in ordered:
+        center = (word[1] + word[3]) / 2
+        if current and abs(center - current_mean) <= tolerance:
+            current.append(word)
+            current_mean = sum((item[1] + item[3]) / 2 for item in current) / len(current)
+        else:
+            if current:
+                rows.append(current)
+            current, current_mean = [word], center
+    if current:
+        rows.append(current)
+
+    records = []
+    for row in rows:
+        rtl = _sp_line_is_rtl(" ".join(item[4] for item in row))
+        row.sort(key=lambda item: item[0], reverse=rtl)
+        records.append({
+            "text": " ".join(item[4] for item in row),
+            "bbox": (min(item[0] for item in row), min(item[1] for item in row),
+                     max(item[2] for item in row), max(item[3] for item in row)),
+            "center_y": sum((item[1] + item[3]) / 2 for item in row) / len(row),
+        })
+    return records
+
+
 def _words_to_lines(words):
     """Group words (x0,y0,x1,y1,text) into text lines, top to bottom, left to right.
     Returns a list of (line_center_y, line_text)."""
@@ -185,36 +291,53 @@ def _words_to_lines(words):
     return result
 
 def spread_page_text(words, page_w, page_h):
-    """Text of a 'two book pages side by side' sheet: the LEFT page is read
-    completely (top to bottom), then the RIGHT page.
+    """Extract a two-page landscape spread without flattening paragraph layout.
 
-    `words` are (x0, y0, x1, y1, text, ...) tuples. Returns None when the sheet
-    does not look like a spread (so the caller can use another method);
-    otherwise a string with the two halves separated by a blank line (possibly
-    empty if the sheet has no text)."""
+    Each physical half is ordered independently. Wrapped rows stay in one spoken
+    paragraph; a real vertical gap or a first-line indent starts a new paragraph.
+    The left half remains before the right half, matching the existing reader order.
+    """
     words = [(float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
-             for w in words if str(w[4]).strip()]
+             for w in words if len(w) >= 5 and str(w[4]).strip()]
     if not words:
         return ""
-    mid = page_w / 2.0
+    mid = float(page_w) / 2.0
     crossing = sum(1 for w in words if w[0] < mid - 3 and w[2] > mid + 3)
     if crossing > 0.08 * len(words):
-        return None  # text runs across the centre: not a spread
+        return None
+
+    parts = []
     halves = ([w for w in words if (w[0] + w[2]) / 2 < mid],
               [w for w in words if (w[0] + w[2]) / 2 >= mid])
-    parts = []
     for half in halves:
-        kept = []
-        for yc, text in _words_to_lines(half):
-            # Drop a lone page number printed in the top or bottom margin.
-            if (re.fullmatch(r"[0-9ivxlcdmIVXLCDM]{1,4}", text.strip())
-                    and (yc < page_h * 0.08 or yc > page_h * 0.85)):
-                continue
-            kept.append(text)
-        joined = _join_lines(kept)
-        if joined:
-            parts.append(joined)
+        lines = _sp_words_to_line_records(half)
+        lines = [line for line in lines
+                 if not (re.fullmatch(r"[0-9ivxlcdmIVXLCDM]{1,4}", line["text"].strip()) and
+                         (line["center_y"] < page_h * 0.08 or line["center_y"] > page_h * 0.85))]
+        if not lines:
+            continue
+        heights = sorted(max(1.0, line["bbox"][3] - line["bbox"][1]) for line in lines)
+        median_h = heights[len(heights) // 2]
+        paragraphs, current = [], []
+        for index, line in enumerate(lines):
+            boundary = False
+            if current and index > 0:
+                previous = lines[index - 1]
+                vertical_gap = line["bbox"][1] - previous["bbox"][3]
+                boundary = vertical_gap >= max(2.5, median_h * 0.58)
+                if not boundary:
+                    boundary = _sp_line_indent_boundary(lines, index, median_h,
+                                                         float(page_w), float(page_h))
+            if boundary and current:
+                paragraphs.append(" ".join(current).strip())
+                current = []
+            current.append(line["text"].strip())
+        if current:
+            paragraphs.append(" ".join(current).strip())
+        if paragraphs:
+            parts.append("\n\n".join(value for value in paragraphs if value))
     return "\n\n".join(parts)
+
 
 def _pdf_words_for_line(page_words, line_bbox, direction=(1.0, 0.0)):
     """Find word records belonging to a line by geometry, never block numbers.
@@ -378,7 +501,13 @@ def _block_page_text(page, unrotated=False, page_words=None):
             parts = []
             previous_line = None
             previous_was_heading = False
-            for line in lines:  # retain PyMuPDF's content order within a block
+            local_heights = sorted(max(1.0, float(line["bbox"][3]) - float(line["bbox"][1]))
+                                   for line in lines if line.get("bbox"))
+            local_median_height = local_heights[len(local_heights) // 2] if local_heights else median_line_height
+            indent_starts = {index for index in range(1, len(lines) - 1)
+                             if _sp_line_indent_boundary(lines, index, local_median_height,
+                                                         page_width, vis_h)}
+            for line_index, line in enumerate(lines):  # retain PyMuPDF's content order within a block
                 text = re.sub(r"[ \t]+", " ", line["text"]).strip()
                 if not text:
                     continue
@@ -396,6 +525,7 @@ def _block_page_text(page, unrotated=False, page_words=None):
                     vertical_gap = current_top - previous_bottom
                     separator = "\n\n" if (
                         vertical_gap >= paragraph_gap_threshold or
+                        line_index in indent_starts or
                         heading_style or previous_was_heading
                     ) else "\n"
                     parts.append(separator)

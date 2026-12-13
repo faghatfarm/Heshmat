@@ -376,20 +376,12 @@ def merge_page_ocr_update(page_number: int, old_text: str, new_ocr_text: str,
 
 
 def merge_distinct_ocr_lines(primary: str, secondary: str) -> str:
-    """Keep the preferred text's paragraph spacing while adding unique fallback lines.
-
-    OCR output often contains blank lines that represent real paragraph gaps. The
-    previous implementation discarded those gaps by rebuilding the page from
-    non-empty lines joined with a single newline, leaving Smart Pause with one
-    continuous block. Keep the primary text exactly as recognized and append any
-    unique fallback lines as a separate block.
-    """
+    """Preserve paragraph separators in the preferred OCR/native text."""
     from difflib import SequenceMatcher
     primary_text = str(primary or "").strip()
     secondary_text = str(secondary or "").strip()
     if not primary_text:
         return secondary_text
-
     primary_lines = [line.strip() for line in primary_text.splitlines() if line.strip()]
     normalized = [re.sub(r"\s+", "", unicodedata.normalize("NFKC", line)).casefold()
                   for line in primary_lines]
@@ -409,7 +401,6 @@ def merge_distinct_ocr_lines(primary: str, secondary: str) -> str:
         if not duplicate:
             extras.append(line)
             normalized.append(key)
-
     if not extras:
         return primary_text
     return primary_text.rstrip() + "\n\n" + "\n".join(extras)

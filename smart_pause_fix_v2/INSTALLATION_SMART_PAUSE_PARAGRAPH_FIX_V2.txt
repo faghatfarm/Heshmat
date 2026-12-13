@@ -1,0 +1,44 @@
+HESHMAT — SMART PAUSE PARAGRAPH FIX V2
+
+ROOT CAUSE
+The previous fix only looked for vertical gaps in OCR line geometry. Many printed books mark a new paragraph by indenting the first line, with little or no extra vertical spacing, so those paragraphs were still combined.
+
+The native PDF path had a separate problem: landscape two-page spreads were reconstructed by joining every printed line with spaces. That removed line and paragraph layout before Smart Pause received the text.
+
+WHAT V2 CHANGES
+- OCR/PaddleOCR: detects indented first lines as paragraph boundaries using the saved OCR line positions; it still handles real vertical gaps, headings, RTL lines and column/spread changes.
+- OCR/Tesseract: uses TSV line positions and paragraph IDs, with the same indentation logic.
+- Native PDF text: detects indented paragraph starts inside text blocks.
+- Native landscape spreads: preserves paragraph breaks instead of flattening all lines into one continuous text block.
+- OCR/native text merging: preserves existing blank paragraph separators.
+- Narrator wiring: ensures PDF narration supplies the geometry-enriched text to the existing Smart Pause segmenter.
+
+The PDF itself, OCR cache, page preview, book files, voices and Smart Pause settings are not changed. No OCR rerun is required when the saved PaddleOCR layout is available.
+
+INSTALLATION
+1. Close Heshmat completely.
+2. Create a small folder inside your local Heshmat project folder (the folder containing narrator_service.py), for example: smart_pause_fix_v2.
+3. Put these files together inside that folder:
+   - APPLY_SMART_PAUSE_PARAGRAPH_FIX_V2.bat
+   - apply_smart_pause_fix_v2.py
+   - smart_pause_geometry.py
+   - tests\test_smart_pause_paragraph_boundaries_v2.py (optional regression test)
+4. Double-click APPLY_SMART_PAUSE_PARAGRAPH_FIX_V2.bat.
+5. Continue only when the console says SUCCESS.
+6. Restart Heshmat.
+
+The installer checks all required code patterns and Python syntax before changing project files. It creates timestamped backups before replacing any existing source. It changes only the local project; it does not upload, commit or push to GitHub.
+
+FILES UPDATED LOCALLY
+- narrator_service.py — connects PDF narration to the paragraph-geometry helper.
+- ocr_logic.py — preserves paragraph spacing when OCR and native text are merged.
+- pdf_text.py — detects native first-line indents and preserves paragraph layout in landscape spreads.
+- smart_pause_geometry.py — new OCR geometry helper in the project root.
+
+OPTIONAL REGRESSION TEST
+After installation, open Command Prompt in the extracted smart_pause_fix_v2 folder and run:
+  python tests\test_smart_pause_paragraph_boundaries_v2.py
+The tests cover OCR indentation, wrapped lines, Persian RTL, headings, native text geometry, and native landscape spreads. The test file imports the actual Smart Pause implementation from the Heshmat project.
+
+IMPORTANT FALLBACK
+For PaddleOCR pages, V2 first uses the saved PaddleOCR word-layout sidecar. For older OCR pages without that sidecar, it tries to measure the current page with Tesseract TSV. If neither source can provide geometry, the reader continues safely using the page text and any existing blank lines; it does not invent paragraph positions.
