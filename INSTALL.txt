@@ -1,29 +1,45 @@
-HESHMAT — SMOOTH CHARACTER-BY-CHARACTER NARRATOR HIGHLIGHT
+HESHMAT — CONTINUOUS TEXT-LINE HIGHLIGHT FIX
 
-CONTENTS
-- ui/narrator_highlight.js: replacement UI highlight file.
-- APPLY_SMOOTH_HIGHLIGHT_FIX.py / .bat: safely patches narrator_service.py.
+WHAT THIS FIX CHANGES
+- Fills the spaces between adjacent words so completed words form one
+  continuous highlight across their actual reading line.
+- Extends each word only toward its next nearby word in the reading direction.
+- Keeps line fragments separate; it does not join different lines, columns,
+  or distant page regions into a large rectangle.
+- For OCR pages, prefers Tesseract's per-word TSV coordinates over PaddleOCR's
+  proportional word-position estimates when Tesseract is available.
+- Keeps the existing smooth character-by-character progress and paragraph
+  clearing behavior.
+- Includes ordinary inter-word spaces for EPUB / TXT / DOCX text ranges too.
 
-INSTALL
+INSTALLATION
 1. Close Heshmat completely.
-2. Extract this ZIP to a temporary location.
-3. Open the folder named Heshmat_Smooth_Character_Highlight_Fix.
-4. Copy the CONTENTS of that folder into your existing Heshmat project root —
-   the folder containing narrator_service.py, narrator.py, backend.py, and
-   (usually) .venv. Merge the supplied ui folder with the existing ui folder.
-   Do not copy the outer Heshmat_Smooth_Character_Highlight_Fix folder itself
-   as a new subfolder inside the project.
-5. Allow Windows to replace ui/narrator_highlight.js.
-6. Double-click APPLY_SMOOTH_HIGHLIGHT_FIX.bat from the Heshmat project root.
-7. Confirm that it reports SUCCESS and Python syntax validation passed.
-8. Start Heshmat and test narration on a PDF and a text-based book.
+2. Extract this ZIP to a temporary folder.
+3. Copy the CONTENTS of the extracted folder into your existing Heshmat
+   project root — the folder containing narrator_highlight.py,
+   narrator_service.py, narrator.py, backend.py, and (usually) .venv.
+   Merge the supplied ui folder with the existing ui folder.
+4. Allow Windows to replace ui/narrator_highlight.js.
+5. Double-click APPLY_TEXT_LINE_GEOMETRY_FIX.bat from the Heshmat project root.
+6. Confirm that it reports SUCCESS and Python syntax validation passed.
+7. Start Heshmat and test native-text and OCR pages, including headings and
+   a two-column page.
 
-The Python patcher checks the expected source section before writing. If the
-source does not match, it stops without changing narrator_service.py.
+IMPORTANT
+- This patch expects the previous Smooth Character Highlight fix to be
+  installed. If narrator_service.py does not contain its character-progress
+  fields, the installer stops without changing narrator_highlight.py.
+- The installer updates narrator_highlight.py in place and creates one small
+  backup named narrator_highlight.py.before_line_geometry.bak.
+- If Tesseract is installed and configured, its exact word boxes are preferred
+  for OCR-page positioning. If it is unavailable, the existing PaddleOCR word
+  estimates remain as a fallback, but are constrained to nearby same-line
+  geometry; exact per-word coordinates cannot be obtained from Paddle line
+  boxes alone.
+- No OCR cache, OCR models, book data, audio cache, settings, dependencies,
+  or other application files are changed.
+- The GitHub repository is not modified.
 
-No dependency installation is required. No settings, book data, OCR files,
-audio caches, or other application files are changed. The GitHub repository
-is not modified.
-
-After a successful installation, the two APPLY_SMOOTH_HIGHLIGHT_FIX files
-and this INSTALL.txt can be deleted. Keep ui/narrator_highlight.js.
+After successful installation, the APPLY_TEXT_LINE_GEOMETRY_FIX files and
+this INSTALL.txt may be deleted. Keep ui/narrator_highlight.js and the updated
+narrator_highlight.py (and its backup until the fix has been tested).

@@ -23,8 +23,16 @@ function clear(){
   if(window.CSS&&CSS.highlights)CSS.highlights.delete(NAME);
   currentWordKey='';paragraphKey='';
 }
-function commitCurrentWord(){
+function commitCurrentWord(nextTextStart=null){
   // The next word has started, so the current word is now fully read.
+  // Include only ordinary inter-word spaces; never bridge a line or paragraph break.
+  if(activeTextRanges.length&&Number.isInteger(nextTextStart)){
+    const last=activeTextRanges[activeTextRanges.length-1];
+    if(nextTextStart>last.end&&nextTextStart-last.end<=8){
+      const gap=last.node.textContent.slice(last.end,nextTextStart);
+      if(/^[ \t\u00a0]+$/.test(gap))last.end=nextTextStart;
+    }
+  }
   for(const item of activeBoxes){setBoxProgress(item,1);permanentBoxes.push(item.box)}
   activeBoxes=[];
   for(const item of activeTextRanges){
@@ -55,8 +63,11 @@ function setBoxProgress(item,fraction){
   const [x0,y0,x1,y1]=item.rect;
   const f=clamp(fraction,0,1),width=Math.max(0,(x1-x0)*f);
   const left=item.rtl?x1-width:x0;
-  item.box.style.left=`${left*100}%`;
-  item.box.style.width=`${width*100}%`;
+  // A sub-pixel overlap hides seams between neighboring word cells without
+  // expanding a highlight into a different line or text block.
+  const seam=f>0?0.8:0;
+  item.box.style.left=item.rtl?`calc(${left*100}% - ${seam}px)`:`${left*100}%`;
+  item.box.style.width=`calc(${width*100}% + ${seam}px)`;
   item.box.style.top=`${y0*100}%`;
   item.box.style.height=`${(y1-y0)*100}%`;
   item.box.style.opacity=f>0?'1':'0';
@@ -80,6 +91,7 @@ function updatePdf(r,progress){
     for(const part of parts){
       const box=document.createElement('div');
       box.className='narrator-hl glide';
+      box.style.borderRadius='0';
       box.setAttribute('aria-hidden','true');
       box.style.transition='left 45ms linear,width 45ms linear,opacity 45ms linear';
       wrap.append(box);
@@ -166,7 +178,11 @@ async function show(r,token){
   if(!r.key)return;
 
   const newWord=r.key!==currentWordKey;
-  if(newWord){commitCurrentWord();currentWordKey=r.key}
+  if(newWord){
+    const nextTextStart=r.kind==='text'&&Array.isArray(r.ranges)&&r.ranges.length?Number(r.ranges[0][0]):null;
+    commitCurrentWord(Number.isInteger(nextTextStart)?nextTextStart:null);
+    currentWordKey=r.key;
+  }
   const progress=Number.isFinite(Number(r.progress))?clamp(Number(r.progress),0,1):1;
   const rect=r.kind==='text'?updateText(r,progress):updatePdf(r,progress);
   if(newWord&&rect)keepInView(rect);
