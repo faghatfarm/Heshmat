@@ -386,6 +386,8 @@ def narration_page_text(ocr, page: int, focus_page: int | None = None) -> str:
     """Return a narration-only OCR page with layout-derived paragraph boundaries."""
     text = ocr.page_text(int(page))
     try:
+        if getattr(ocr, "is_page_edited", None) and ocr.is_page_edited(int(page)):
+            return text                  # the user's own text is read exactly as typed
         with ocr._lock:
             book = ocr._book
             if book is None:

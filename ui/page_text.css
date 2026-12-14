@@ -1,0 +1,50 @@
+/* Heshmat — Check This Page's Text window. Colours come from the tokens in styles.css. */
+.pt-body{overflow:hidden}
+.pt-loading .pt-app{visibility:hidden}
+.pt-app{height:100vh;display:flex;flex-direction:column;min-height:0;background:var(--bg);color:var(--ink)}
+.pt-app [hidden]{display:none!important}
+.pt-body .toast{bottom:68px}
+.pt-app>.top{height:40px;flex-shrink:0;position:relative}
+.pt-app>.top .center{max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+.pt-head,.pt-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;background:#faf7f1;flex-shrink:0}
+.pt-head{border-bottom:1px solid var(--line)}
+.pt-foot{border-top:1px solid var(--line)}
+.sepiaMode .pt-head,.sepiaMode .pt-foot{background:#e9ddc9}
+.darkmode .pt-head,.darkmode .pt-foot{background:#22272c}
+.pt-info,.pt-tools,.pt-foot>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+.pt-icon{width:36px;padding:0}
+.pt-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pt-app button:focus-visible,.pt-viewport:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.pt-app button.btn[aria-pressed="true"],.sepiaMode .pt-app button.btn[aria-pressed="true"],.darkmode .pt-app button.btn[aria-pressed="true"]{border-color:var(--green);background:var(--green2);color:var(--green)}
+.sepiaMode .pt-app .btn.primary,.darkmode .pt-app .btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+
+.pt-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 16px 0;padding:9px 12px;border:1px solid var(--amber);border-radius:6px;background:var(--amberbg);color:#5f4518;font-size:11px;flex-shrink:0}
+.pt-banner>div{display:flex;gap:8px;margin-left:auto}
+.darkmode .pt-banner{background:#3a3120;border-color:#8a6f33;color:var(--ink)}
+
+.pt-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);grid-template-rows:minmax(0,1fr);gap:12px;padding:12px 16px}
+.pt-main.page-only{grid-template-columns:minmax(0,1fr)}
+.pt-main.page-only .pt-textpane{display:none}
+
+.pt-picture{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow:hidden}
+.pt-viewport{position:relative;scrollbar-gutter:stable;flex:1;min-width:0;min-height:0;overflow:auto;padding:12px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent;overscroll-behavior:contain}
+.pt-sheet{position:relative;width:max-content;margin:0 auto;isolation:isolate}
+.pt-sheet img{display:block;background:#fff;box-shadow:0 6px 18px #44321c1f;user-select:none;-webkit-user-drag:none}
+.pt-sheet img:not([src]){visibility:hidden}
+.pt-viewport.magnify{cursor:zoom-in}
+.pt-viewport.zoomed{cursor:grab;touch-action:none}
+.pt-viewport.panning{cursor:grabbing;user-select:none}
+.pt-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:6px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--ink);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:var(--shadow)}
+.pt-sheet.pdf-theme-dark img{filter:invert(.88) hue-rotate(180deg)}
+.pt-sheet.pdf-theme-sepia img{filter:sepia(.72) saturate(.76) contrast(.97)}
+.pt-sheet.pdf-theme-sepia::after{content:"";position:absolute;inset:0;background:#e8d6b7;opacity:.58;mix-blend-mode:multiply;pointer-events:none}
+
+.pt-textpane{display:flex;min-width:0;min-height:0}
+.pt-textpane textarea{flex:1;width:100%;min-width:0;resize:none;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);padding:14px 16px;font:15px/1.75 'Segoe UI',Tahoma,sans-serif;outline:none;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+.pt-textpane textarea:not([readonly]){border-color:var(--green);box-shadow:0 0 0 1px var(--green);background:var(--paper)}
+.sepiaMode .pt-textpane textarea:not([readonly]){background:#fbf4e6}
+.darkmode .pt-textpane textarea:not([readonly]){background:#1f2428}
+
+@media(max-width:900px){.pt-main{grid-template-columns:minmax(0,1fr) minmax(250px,1fr)}}

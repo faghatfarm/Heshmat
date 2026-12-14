@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check This Page's Text</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="page_text.css">
+</head>
+<body class="pt-body pt-loading">
+<div class="pt-app">
+  <div class="top" id="titleBar"><div class="brandmark">H</div><strong>Check This Page's Text</strong><span class="center" id="ptBookTitle" dir="auto"></span><div class="window-controls"><button id="minimizeWindow" title="Minimize" aria-label="Minimize">—</button><button id="maximizeWindow" title="Maximize" aria-label="Maximize" aria-pressed="false">□</button><button id="closeWindow" title="Close" aria-label="Close">×</button></div></div>
+
+  <div class="pt-head">
+    <div class="pt-info">
+      <strong id="ptPageLabel">Page — / —</strong>
+      <span class="tag green" id="ptSource">—</span>
+      <span class="muted" id="ptCount"></span>
+    </div>
+    <div class="pt-tools">
+      <div class="themegroup" id="ptZoomLevels" role="group" aria-label="Magnifier zoom level" hidden>
+        <button type="button" data-zoom="150">150%</button><button type="button" class="sel" data-zoom="200">200%</button><button type="button" data-zoom="250">250%</button><button type="button" data-zoom="300">300%</button>
+      </div>
+      <button type="button" class="btn pt-icon" id="ptMagnifier" title="Magnifier" aria-label="Magnifier" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg>
+      </button>
+      <button type="button" class="btn" id="ptEnlarge" aria-pressed="false">Enlarge page</button>
+    </div>
+  </div>
+
+  <div class="pt-banner" id="ptBanner" role="alert" hidden>
+    <span id="ptBannerText"></span>
+    <div><button type="button" class="btn primary" id="ptBannerYes"></button><button type="button" class="btn" id="ptBannerNo"></button></div>
+  </div>
+
+  <div class="pt-main" id="ptMain">
+    <div class="pt-picture">
+      <div class="pt-viewport" id="ptViewport" tabindex="0" aria-label="PDF page">
+        <div class="pt-sheet" id="ptSheet"><img id="ptImage" alt="" draggable="false"></div>
+      </div>
+      <div class="pt-hint" id="ptHint" hidden></div>
+    </div>
+    <div class="pt-textpane">
+      <textarea id="ptText" readonly spellcheck="false" aria-label="Page text"></textarea>
+    </div>
+  </div>
+
+  <div class="pt-foot">
+    <div>
+      <button type="button" class="btn" id="ptPrev">‹ Previous page</button>
+      <button type="button" class="btn" id="ptNext">Next page ›</button>
+    </div>
+    <div>
+      <button type="button" class="btn pt-icon" id="ptEdit" title="Edit This Page's Text" aria-label="Edit This Page's Text" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16 4.5a2.1 2.1 0 0 1 3 3L8 18.5zM14 6.5l3 3"/></svg>
+      </button>
+      <button type="button" class="btn primary" id="ptSave" title="Save (Ctrl+S)" hidden>Save</button>
+      <button type="button" class="btn" id="ptCancel" hidden>Cancel</button>
+      <button type="button" class="btn" id="ptOriginal">Original text</button>
+      <button type="button" class="btn" id="ptCopy">Copy all text</button>
+      <button type="button" class="btn" id="ptClose">Close</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="page_text.js"></script>
+<script src="resize.js"></script>
+</body>
+</html>

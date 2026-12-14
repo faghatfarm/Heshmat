@@ -748,3 +748,7 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 .darkmode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink);border-color:var(--line2)}
 .sepiaMode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink)}
 #voiceDownload[hidden]{display:none}
+
+/* Reading tools: Check This Page's Text */
+.pagetext-open{width:100%;margin-top:12px}
+.pagetext-open svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}

@@ -10,10 +10,12 @@ from backend import APP_NAME, APP_VERSION, HeshmatApi, HeshmatBackend
 from bookmark_backend import BookmarkApiMixin
 from narrator_service import NarratorApiMixin
 from ocr_service import OcrApiMixin
+from page_text_service import PageTextApiMixin
 from smart_pause import SmartPauseApiMixin
 
 
-class WindowApi(NarratorApiMixin, OcrApiMixin, SmartPauseApiMixin, BookmarkApiMixin, HeshmatApi):
+class WindowApi(PageTextApiMixin, NarratorApiMixin, OcrApiMixin, SmartPauseApiMixin, BookmarkApiMixin,
+                HeshmatApi):
     """Adds frameless-window behaviour and bookmark API to the existing API."""
 
     def start_resize(self, edge):
@@ -58,6 +60,8 @@ def main():
     api._window = window
     bookmark_script = (root / "ui" / "bookmarks.js").read_text(encoding="utf-8")
     window.events.loaded += lambda: window.evaluate_js(bookmark_script)
+    window.events.closing += api._main_window_closing
+    window.events.closed += api._close_page_text_window
     try:
         webview.start(debug="--debug" in sys.argv)
     finally:

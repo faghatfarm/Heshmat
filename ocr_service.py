@@ -30,6 +30,7 @@ import ocr_logic as L
 import ocr_workers as W
 from backend import atomic_json_write
 from ocr_engine import LANGUAGES as OCR_LANGUAGES, OCRError, check_ocr_support, find_tesseract
+from page_edits import PageEditStore
 from paddle_ocr_engine import (check_paddleocr_support, repair_incomplete_paddlex_cache,
                                reset_paddlex_ocr_cache)
 from pdf_text import extract_native_page_text
@@ -81,6 +82,8 @@ class OcrService:
         self.paddle_cache_dir = self.ocr_dir / "paddlex_cache"
         self.diagnostics_dir = self.ocr_dir / "paddle_diagnostics"
         self.texts_dir = root / "texts"
+        self.edits = PageEditStore(self.texts_dir)   # text the user corrected, per book and page
+        self.text_revision = 0                       # changes whenever some page's text changes
         self._lock = threading.RLock()
         self._settings_lock = threading.Lock()
         self._settings_cache: tuple[float, dict] | None = None
@@ -324,9 +327,69 @@ class OcrService:
             stored = book.texts.get(page) if book else None
         return stored if stored is not None else self.native_text(page)
 
-    def page_text(self, page: int) -> str:
-        """The text Narrator reads for this page: OCR / merged text if the page has it, else native."""
+    # ---- text corrected by the user ("Check This Page's Text")
+    def edit_text(self, page: int) -> str | None:
+        with self._lock:
+            book = self._book
+            return None if book is None else self.edits.get(book.book_id, book.signature, int(page))
+
+    def _stored_tag(self, page: int) -> str:
+        with self._lock:
+            return self._book.tags.get(str(int(page)), "") if self._book else ""
+
+    def is_page_edited(self, page: int) -> bool:
+        # The second test covers pages typed in Heshbil and reused from its cache.
+        return self.edit_text(page) is not None or L.is_edited_page_tag(self._stored_tag(page))
+
+    def edited_pages(self) -> set[int]:
+        with self._lock:
+            book = self._book
+            if book is None:
+                return set()
+            reused = {int(n) for n, tag in book.tags.items() if L.is_edited_page_tag(tag)}
+            return reused | self.edits.pages(book.book_id, book.signature)
+
+    def restore_original(self, page: int) -> bool:
+        """Remove the user's correction: the page shows its OCR text again, or else the PDF's own."""
         page = int(page)
+        with self._lock:
+            book = self._book
+            if book is None:
+                return False
+            removed = self.edits.remove(book.book_id, book.signature, page)
+            if L.is_edited_page_tag(book.tags.get(str(page), "")):
+                self._undo_heshbil_edit(book, page)
+                removed = True
+            if removed:
+                self.text_revision += 1
+                self._title_cache.clear()
+            return removed
+
+    def _undo_heshbil_edit(self, book: _BookText, page: int) -> None:
+        """A page typed in Heshbil: use the copy Heshbil kept of the text before that (read-only)."""
+        record = {}
+        try:
+            path = Path(self.backend.heshbil_data_dir) / "texts" / f"{book.book_id}.originals.json"
+            record = dict(json.loads(path.read_text(encoding="utf-8")).get(str(page)) or {})
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        text, tag = str(record.get("text") or ""), str(record.get("tag") or "")
+        if text.strip():
+            book.texts[page] = text
+        else:
+            book.texts.pop(page, None)        # nothing kept: read the PDF's own text again
+        if tag:
+            book.tags[str(page)] = tag
+        else:
+            book.tags.pop(str(page), None)
+        self._save_cache()
+
+    def page_text(self, page: int) -> str:
+        """The text Narrator reads: the user's correction, else OCR / merged text, else native."""
+        page = int(page)
+        edit = self.edit_text(page)
+        if edit is not None:
+            return edit
         with self._lock:
             book = self._book
             if book is None:
@@ -340,14 +403,18 @@ class OcrService:
         return stored
 
     def page_tag(self, page: int) -> str:
-        with self._lock:
-            return self._book.tags.get(str(int(page)), "") if self._book else ""
+        # A corrected page carries Heshbil's "edited" tag: no automatic OCR, no layout reshaping.
+        if self.edit_text(page) is not None:
+            return L.PAGE_EDITED_SOURCE_TAG
+        return self._stored_tag(page)
 
     def page_source(self, page: int) -> dict[str, str]:
         """{'kind': native|ocr|empty, 'label': ..., 'tag': ...} for one page."""
         tag = self.page_tag(page)
         has_text = bool(self.page_text(page).strip())
         kind, label = L.pdf_page_text_source_badge(tag, has_text)
+        if has_text and L.is_edited_page_tag(tag):
+            kind = "edited"
         return {"kind": kind, "label": L.pdf_page_text_source_label(tag) if has_text else "No text yet",
                 "badge": label, "tag": tag}
 
@@ -400,8 +467,14 @@ class OcrService:
 
     # ------------------------------------------------------------------ applying OCR results
     def _apply_page_result(self, page: int, text: str, diagnostic: dict | None, error: str,
-                           engine: str, language: str, background: bool) -> bool:
-        """Merge one recognized page into the cache (Heshbil's rules). Returns True if text changed."""
+                           engine: str, language: str, background: bool,
+                           edits_before: float | None = None) -> bool:
+        """Store one recognized page in the cache. Returns True if text changed.
+
+        A run the user asked for replaces the page's text, including a correction saved
+        before that run started (edits_before). Background OCR, and partial results,
+        keep Heshbil's cautious merge and never remove a correction.
+        """
         book = self._book
         if book is None:
             return False
@@ -412,10 +485,12 @@ class OcrService:
         old_text = self._raw_text(page)
         changed = False
         if text:
+            replace = not background and (diagnostic.get("status") != "partial_text"
+                                          or L.is_edited_page_tag(book.tags.get(str(page), "")))
             merged, native_kept = L.merge_page_ocr_update(
                 page, old_text, text, dict(book.tags),
                 spread_verified=(str(diagnostic.get("layout_strategy") or "") == "wide_spread_independent_passes"),
-                force_replace=False)
+                force_replace=replace)
             book.texts[page] = merged
             book.tags[str(page)] = L.build_ocr_page_source_tag(
                 expected, is_partial=diagnostic.get("status") == "partial_text",
@@ -423,6 +498,12 @@ class OcrService:
                 ocr_contributed=(native_kept and str(merged).strip() != str(old_text).strip()))
             self._remember_layout(page, diagnostic)
             changed = True
+            self.text_revision += 1
+            if not background:
+                try:
+                    self.edits.remove(book.book_id, book.signature, page, saved_before=edits_before)
+                except OSError as exc:
+                    print(f"Could not clear the edited text of page {page + 1}: {exc}", file=sys.stderr)
         elif background:
             # Remember the attempt so a blank / unreadable page is not retried in a loop.
             suffix = "|error" if error else "|no-text"
@@ -756,8 +837,12 @@ class OcrService:
             job["completed"] = min(book.page_count, start + batch)
         job["completed"] = 0
         with self._lock:
-            return L.select_pdf_ocr_pages(book.page_count, page_items, dict(book.tags), language,
-                                          include_existing=include_existing, engine=engine)
+            selected = L.select_pdf_ocr_pages(book.page_count, page_items, dict(book.tags), language,
+                                              include_existing=include_existing, engine=engine)
+            if include_existing:
+                return selected
+            corrected = self.edits.pages(book.book_id, book.signature)
+            return [page for page in selected if page not in corrected]
 
     def _poll_job_process(self, job: dict, task: dict, engine: str, language: str) -> None:
         """Port of Heshbil's _poll_ocr_process / _finish_pdf_ocr (results are merged page by page)."""
@@ -774,7 +859,8 @@ class OcrService:
                             if self._book is not None and self._book.book_id == job["book_id"]:
                                 if self._apply_page_result(payload["page"], payload.get("text", ""),
                                                            payload.get("diagnostic"), payload.get("error", ""),
-                                                           engine, language, background=False):
+                                                           engine, language, background=False,
+                                                           edits_before=job["started"]):
                                     job["recognized"] += 1
                         if payload.get("diagnostic"):
                             diagnostics.append(payload["diagnostic"])
@@ -901,11 +987,16 @@ class OcrService:
             if not native:
                 return {"ok": False, "error": f"Page {page + 1} has no selectable embedded text, so Native text "
                                                "cannot be used. Use OCR for this image-only page."}
+            try:
+                self.edits.remove(book.book_id, book.signature, page)
+            except OSError as exc:
+                return {"ok": False, "error": f"Could not remove your edited text: {exc}"}
             book.texts[page] = native
             book.tags[str(page)] = L.NATIVE_MANUAL_SOURCE_TAG
             self._native[page] = native
             self._title_cache.clear()
             self._save_cache()
+            self.text_revision += 1
         return {"ok": True, "source": self.page_source(page)}
 
     def page_info(self, page: int) -> dict[str, Any]:
@@ -918,6 +1009,8 @@ class OcrService:
         has_native_text = L.page_has_native_text_to_confirm(
             page, [(page, text)], dict(self._book.tags)) if self._book else False
         return {"ok": True, "page": page, "source": source, "chars": len(text.strip()),
+                "edited": self.is_page_edited(page),
+                "header_source": self.render_source(page, "Native" if text.strip() else "Scanned / OCR needed"),
                 "lines": sum(1 for line in text.splitlines() if line.strip()),
                 "text": text.strip()[:6000], "truncated": len(text.strip()) > 6000,
                 "has_native_text": bool(has_native_text)}
@@ -927,8 +1020,9 @@ class OcrService:
         with self._lock:
             book = self._book
             if book is None:
-                return {"is_pdf": False, "pages": [], "page_count": 0, "ocr_pages": 0}
-            rows = []
+                return {"is_pdf": False, "pages": [], "page_count": 0, "ocr_pages": 0, "edited_count": 0}
+            corrected = self.edited_pages()
+            rows, ocr_pages = [], 0
             for key in sorted(book.tags, key=lambda k: int(k)):
                 tag = book.tags[key]
                 has_text = int(key) in book.texts
@@ -937,10 +1031,13 @@ class OcrService:
                     label = "OCR found no text" if tag.endswith("|no-text") else "OCR failed"
                 else:
                     label = L.pdf_page_text_source_label(tag)
+                ocr_pages += kind == "ocr"          # correcting a page does not undo its OCR
+                if int(key) in corrected:
+                    kind, label = "edited", "Text edited by you"
                 rows.append({"page": int(key) + 1, "kind": kind, "label": label,
                              "partial": "|partial" in tag})
-            ocr_pages = sum(1 for r in rows if r["kind"] == "ocr")
-            return {"is_pdf": True, "pages": rows, "page_count": book.page_count, "ocr_pages": ocr_pages}
+            return {"is_pdf": True, "pages": rows, "page_count": book.page_count, "ocr_pages": ocr_pages,
+                    "edited_count": len(corrected)}
 
     def reset_paddle_models(self) -> dict[str, Any]:
         try:
@@ -1029,7 +1126,7 @@ class OcrApiMixin:
     def ocr_status(self):
         """Light poll: running job, background OCR and the shown page's text source."""
         return {"ok": True, "job": self._ocr.job_status(), "background": self._ocr.background_status(),
-                "has_book": self._ocr.has_book()}
+                "has_book": self._ocr.has_book(), "text_revision": self._ocr.text_revision}
 
     def ocr_set(self, key, value):
         return self._ocr.set_setting(str(key), value)

@@ -2,7 +2,7 @@
    All recognition runs in Python (Tesseract / PaddleOCR in isolated worker processes);
    this file only shows state and sends the user's choices. */
 (()=>{
-let st=null,job=null,info=null,bookKey=null,pollTimer=null,pageTimer=null,confirmKind=null;
+let st=null,job=null,info=null,bookKey=null,pollTimer=null,pageTimer=null,confirmKind=null,textRevision=0;
 const ENGINES=['tesseract','paddle'];
 const RUN_BUTTONS=['ocrRunHeader','ocrRunCurrent','ocrRunMissing','ocrRunAll'];
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
@@ -58,7 +58,7 @@ function renderOverview(){
   rows.slice(0,200).forEach(r=>{
     const row=document.createElement('button');row.type='button';row.className='ocr-pagerow';
     const n=document.createElement('span');n.textContent='Page '+r.page;
-    const t=document.createElement('span');t.className='tag '+(r.kind==='ocr'&&!r.partial?'ok':'warn');
+    const t=document.createElement('span');t.className='tag '+((r.kind==='ocr'&&!r.partial)||r.kind==='edited'?'ok':'warn');
     t.textContent=r.label+(r.partial?' · partial':'');
     row.append(n,t);row.addEventListener('click',()=>{goToPage(r.page)});list.append(row);
   });
@@ -78,13 +78,12 @@ function renderPageInfo(){
   }
   const label=info.source.label,page=info.page+1;
   // Pages without any OCR record keep Heshmat's own wording ("Native", "Scanned / OCR needed").
-  if(info.source.tag){
-    $('ocrBookStatus').textContent=label;
-    const tag=$('sourceTag');if(tag)tag.textContent='● '+label;
-  }
+  const header=info.header_source||label;
+  $('ocrBookStatus').textContent=header;
+  const headerTag=$('sourceTag');if(headerTag)headerTag.textContent='● '+header;
   $('sideTextSource').textContent=`Page ${page}: ${label}`;
   $('ocrPreviewTag').textContent='Page '+page;
-  $('ocrModeNative').classList.toggle('active',info.source.kind!=='ocr');
+  $('ocrModeNative').classList.toggle('active',info.source.kind!=='ocr'&&info.source.kind!=='edited');
   $('ocrModeOcr').classList.toggle('active',info.source.kind==='ocr');
   $('ocrPageLine').textContent=info.chars?`Page ${page} is read from ${label}.`:`Page ${page} has no readable text yet. Use OCR for this page, or Run OCR for the whole book.`;
   $('ocrPreviewHead').textContent=info.chars?`${info.chars.toLocaleString()} characters · ${info.lines} lines${info.truncated?' · first part shown':''}`:'No readable text on this page.';
@@ -127,12 +126,16 @@ async function tick(){
       const r=await callApi('ocr_status');
       if(r&&r.ok){
         const was=!!(job&&job.active);
+        const changed=r.text_revision!==textRevision;   // Python starts at 0 too
+        textRevision=r.text_revision;
         renderJob(r.job);renderBackground(r.background);
         fast=!!(r.job&&r.job.active)||!!(r.background&&r.background.active);
         if(was&&!(r.job&&r.job.active)){
           await refresh(false);await refreshPage();
           if(r.job&&r.job.state==='done')toast('OCR finished. Results are saved for this book.');
           else if(r.job&&r.job.state==='error')toast(r.job.message);
+        }else if(changed){
+          await refresh(false);await refreshPage();
         }else{
           const msg=r.background?r.background.message:'';
           if(msg!==lastBgMessage&&/ready|no readable|failed/i.test(msg||'')){lastBgMessage=msg;await refresh(false);await refreshPage()}
@@ -153,9 +156,13 @@ async function setSetting(key,value){
   }catch(e){toast(e.message)}
 }
 function showMessage(text,warn){const box=$('ocrSummary');box.hidden=false;box.textContent=text;box.classList.toggle('warn',!!warn)}
-async function runScope(scope){
+async function runScope(scope,confirmed){
   hideConfirm();
   if(!activeBook){toast('Open a PDF first.');return}
+  const corrected=(st&&st.book&&st.book.edited_count)||0;
+  if(scope==='all'&&corrected&&!confirmed){
+    showConfirm('all',`You edited the text of ${corrected} page${corrected===1?'':'s'}. OCR on all pages replaces your text with the newly read text.`,'Run OCR and replace');return;
+  }
   try{
     const r=await callApi('ocr_run',scope,currentPage);
     if(!r.ok){showMessage(r.error||'OCR could not start.',true);toast(r.error||'OCR could not start.');return}
@@ -164,16 +171,22 @@ async function runScope(scope){
 }
 function showConfirm(kind,text,yes){
   confirmKind=kind;$('ocrConfirmText').textContent=text;$('ocrConfirmYes').textContent=yes;$('ocrConfirm').hidden=false;
+  $('ocrConfirm').scrollIntoView?.({block:'nearest'});
 }
 function hideConfirm(){confirmKind=null;$('ocrConfirm').hidden=true}
 function requestOcrCurrent(){
   if(!isPdf()){toast('Open a PDF book first.');return}
-  if(info&&info.ok&&info.has_native_text){
-    showConfirm('ocr',`Page ${info.page+1} already has selectable text (${info.source.label}). OCR is compared with it and Heshmat keeps whichever text is better, so a good page is not made worse.`,'Run OCR on this page');
+  if(info&&info.ok&&info.page===currentPage&&info.edited){
+    showConfirm('ocr',`You edited the text of page ${info.page+1}. OCR replaces your text with the newly read text.`,'Run OCR and replace');
+  }else if(info&&info.ok&&info.has_native_text){
+    showConfirm('ocr',`Page ${info.page+1} already has selectable text (${info.source.label}). The text OCR reads will replace it for this page; the Native button brings the PDF text back.`,'Run OCR on this page');
   }else runScope('current');
 }
-async function useNative(){
+async function useNative(confirmed){
   if(!isPdf()){toast('Open a PDF book first.');return}
+  if(!confirmed&&info&&info.ok&&info.page===currentPage&&info.edited){
+    showConfirm('native',`You edited the text of page ${info.page+1}. Switching to Native removes your text.`,'Use Native text');return;
+  }
   hideConfirm();
   try{
     const r=await callApi('ocr_use_native',currentPage);
@@ -217,9 +230,13 @@ $('ocrRunMissing').addEventListener('click',()=>runScope('missing'));
 $('ocrRunAll').addEventListener('click',()=>runScope('all'));
 $('ocrRunCurrent').addEventListener('click',requestOcrCurrent);
 $('ocrCancel').addEventListener('click',async()=>{try{const r=await callApi('ocr_cancel');renderJob(r.job)}catch(e){toast(e.message)}});
-$('ocrModeNative').addEventListener('click',useNative);
+$('ocrModeNative').addEventListener('click',()=>useNative(false));
 $('ocrModeOcr').addEventListener('click',requestOcrCurrent);
-$('ocrConfirmYes').addEventListener('click',()=>{if(confirmKind==='ocr')runScope('current')});
+$('ocrConfirmYes').addEventListener('click',()=>{
+  if(confirmKind==='ocr')runScope('current');
+  else if(confirmKind==='all')runScope('all',true);
+  else if(confirmKind==='native')useNative(true);
+});
 $('ocrConfirmNo').addEventListener('click',hideConfirm);
 
 /* ---------- follow the reader ---------- */
@@ -233,5 +250,6 @@ window.renderPage=function(data){
 };
 document.querySelector('.nav[data-page="ocr"]').addEventListener('click',()=>{refresh(true).then(refreshPage)});
 window.addEventListener('pywebviewready',()=>{refresh(false);tick()});
+window.addEventListener('focus',()=>{if(activeBook)tick()});   // back from the page text window
 if(apiReady()){refresh(false);tick()}
 })();
