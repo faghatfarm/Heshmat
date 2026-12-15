@@ -532,19 +532,29 @@ class HighlightTracker:
             if matched is None:
                 return None  # OCR geometry is still pending. Never cache this.
             ends = [b for a, b in segment.spans]
+            # Keep source line identity and reading order alongside the raw
+            # boxes. A justified space and a narrow column gutter can have
+            # the same width, particularly on a two-page spread.
+            line_ids, geometry = {}, []
 
             def locate(mark):
                 first, last, start, end = mark
                 page = segment.first_page if start < segment.carry_chars else segment.page
-                boxes = []
+                boxes, sources = [], []
                 for n in range(bisect.bisect_right(ends, start), len(matched)):
                     if segment.spans[n][0] >= end:
                         break
-                    for number, _, box, _ in matched[n]:
+                    for number, order, box, line in matched[n]:
                         if not boxes:
                             page = number
                         if number == page and (not boxes or boxes[-1] != box):
                             boxes.append(box)
+                            if self.kind == "pdf":
+                                key = (page, line)
+                                row = line_ids.setdefault(key, len(line_ids)) if line is not None else None
+                                sources.append((row, order))
+                if self.kind == "pdf":
+                    geometry.append(sources)
                 direction = next((d for d in map(unicodedata.bidirectional, segment.text[start:end])
                                   if d in ("L", "R", "AL")), "L")
                 return [first, last, page, direction != "L", boxes]
@@ -552,7 +562,7 @@ class HighlightTracker:
             prefix = [locate(m) for group in previous for m in group]
             cues = [locate(m) for m in marks]
             return {"kind": self.kind, "segment": index, "page": segment.page,
-                    "prefix": prefix, "cues": cues,
+                    "prefix": prefix, "cues": cues, "sources": geometry,
                     "unavailable": bool(cues and not any(row[4] for row in cues))}
 
     def locate(self, index, start, end):

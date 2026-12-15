@@ -181,5 +181,80 @@ class SheetTests(unittest.TestCase):
         self.assertFalse(self.backend.save_setting("highlight_appearance", {"style": "no"})["ok"])
 
 
+class SpokenWordRegressionTests(unittest.TestCase):
+    @staticmethod
+    def align(text, phones, references):
+        from kokoro_timing import boundaries
+        # The isolation and connected-speech forms can differ. These phone
+        # times are deliberately uneven so letter-count interpolation fails.
+        timings = []
+        end = 0.
+        for i, phone in enumerate(phones):
+            begin, end = end, end + .02 + (i % 5) * .007
+            timings.append(SimpleNamespace(phoneme=phone, start=begin, end=end))
+        tokenizer = SimpleNamespace(phonemize=lambda *_: references)
+        return boundaries(text, timings, end, tokenizer, "en-gb"), timings
+
+    def test_reduced_vowel_and_joined_words_use_exact_encoder_intervals(self):
+        text = "certainly a distinct possibility he had been on the side of the road"
+        phones = "sɜʔnli ɐ dɪstɪŋkt pɑsəbɪlᵻɾi hi hɐdbɪn ɔnðə saɪd ʌvðə ɹoʊd"
+        refs = "sɜʔnli; eɪ; dɪstɪŋkt; pɑsəbɪlᵻɾi; hi; hæd; bɪn; ɔn; ðə; saɪd; ʌv; ðə; ɹoʊd"
+        words, t = self.align(text, phones, refs)
+        self.assertEqual([x[2] for x in words], text.split())
+        cursor = 0
+        for i, token in enumerate(("sɜʔnli", "ɐ", "dɪstɪŋkt", "pɑsəbɪlᵻɾi", "hi", "hɐd",
+                                  "bɪn", "ɔn", "ðə", "saɪd", "ʌv", "ðə", "ɹoʊd")):
+            start = phones.index(token, cursor)
+            cursor = start + len(token)
+            self.assertAlmostEqual(words[i][0], t[start].start)
+            self.assertAlmostEqual(sum(words[i][:2]), t[start+len(token)-1].end)
+        markers = word_marks(text, words, 0, 0, 240000)
+        self.assertEqual([text[x:y] for _, _, x, y in markers], text.split())
+
+    def test_linking_r_before_vowel_and_reduced_to(self):
+        words, t = self.align("there is time to go he had been",
+                              "ðeəɹ ɪz taɪm tə ɡəʊ hi hɐdbɪn",
+                              "ðeə; ɪz; taɪm; tu; ɡəʊ; hi; had; bin")
+        self.assertEqual([x[2] for x in words], "there is time to go he had been".split())
+        self.assertAlmostEqual(sum(words[0][:2]), t[3].end)
+
+    def test_missing_sound_is_not_invented(self):
+        words, _ = self.align("red dog blue", "ɹɛd blu", "ɹɛd; dɔɡ; blu")
+        self.assertEqual([x[2] for x in words], ["red", "blue"])
+
+    def test_boundary_casing_and_apostrophe_do_not_skip_the_first_occurrence(self):
+        text = "It’s here and it’s here."
+        reported = [(i*.2, .15, word) for i, word in enumerate("it's here and it's here".split())]
+        marks = word_marks(text, reported, 0, 0, 24000)
+        self.assertEqual([text[a:b] for _, _, a, b in marks], ["It’s", "here", "and", "it’s", "here"])
+
+    def test_ocr_line_identity_is_preserved_across_streaming_batches(self):
+        class Scan:
+            kind = "pdf"
+            def __call__(self, _):
+                return [("certainly", (.10, .10, .20, .13), ("ocr", 1)),
+                        ("a", (.22, .11, .23, .13), ("ocr", 1)),
+                        ("distinct", (.25, .10, .34, .13), ("ocr", 1)),
+                        ("next", (.53, .10, .60, .13), ("ocr", 2))]
+        tracker = HighlightTracker(Scan())
+        tracker.add(0, "certainly a distinct next", 0)
+        data = tracker.timed_layout(0, [[[0, 300, 0, 9]]],
+                                    [[0, 50, 10, 11], [50, 300, 12, 20], [300, 400, 21, 25]])
+        self.assertEqual(data["sources"], [[(0, 0)], [(0, 1)], [(0, 2)], [(1, 3)]])
+        self.assertEqual(len(data["prefix"]), 1)
+        self.assertTrue(all(cue[4] for cue in data["cues"]))
+
+    def test_audio_owns_settings_and_reading_keeps_one_shortcut(self):
+        html = (Path(__file__).resolve().parents[1]/"ui"/"index.html").read_text(encoding="utf-8")
+        reading, audio = html.split('<section class="page" id="reading">')[1].split('<section class="page" id="audio">')
+        audio = audio.split('<section class="page" id="ocr">')[0]
+        self.assertEqual(reading.count('id="highlightToggle"'), 1)
+        self.assertNotIn('id="speechMarks"', reading)
+        self.assertEqual(audio.count('id="speechMarks"'), 1)
+        self.assertEqual(audio.count('id="hlSwitch"'), 1)
+        self.assertEqual(audio.count("data-hl-style="), 2)
+        self.assertEqual(audio.count("data-hl-format="), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

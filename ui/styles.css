@@ -717,7 +717,21 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
   border-color:var(--green);background:var(--green2);color:var(--green);
 }
 
-/* Reading sidebar and the page share a palette, even when page tint is off. */
+/* Highlight preferences live beside voice controls. The transport keeps
+   its independent on/off shortcut while the reader is open. */
+#audio .audio-preferences{
+  display:grid;grid-template-columns:minmax(0,520px) minmax(0,455px);
+  align-items:start;align-content:start;gap:16px;
+}
+.audio-reading,.audio-voice{min-width:0}
+.audio-voice #voiceFilesStatus{overflow-wrap:anywhere}
+@media(max-width:980px){
+  #audio .audio-preferences{grid-template-columns:minmax(0,560px)}
+}
+@media(min-width:981px) and (max-width:1100px){
+  .audio-voice .voice-setting-row{grid-template-columns:110px minmax(0,1fr)}
+}
+
 .hl-tools,.hl-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--ink)}
 .hl-tools{font-size:12px;margin-bottom:12px}
 .hl-tools .readtools{margin:0;gap:5px}
@@ -730,12 +744,12 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 .darkmode #speechMarks,.paper.pdf-theme-dark{
   --trail:rgba(85,188,144,.18);--tip:rgba(90,208,157,.36);--rule:#8ad9b6;
 }
-#speechMarks{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:13px;color:var(--ink)}
+#speechMarks{color:var(--ink)}
 #speechMarks h3{margin:0;font:600 13px/1.35 "Segoe UI",sans-serif}
 #speechMarks button{cursor:pointer}
 #speechMarks button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .hl-example{border:1px solid var(--line);background:var(--paper);border-radius:8px;margin-top:12px;
-  padding:13px 0;text-align:center;font:15px/1.35 Georgia,serif;white-space:nowrap;letter-spacing:-.12px}
+  padding:16px 0;text-align:center;font:18px/1.35 Georgia,serif;white-space:nowrap;letter-spacing:-.12px}
 .hl-example b{font-weight:400;position:relative}
 #speechMarks:not([data-format="line"]) .hl-example span,
 #speechMarks:not([data-format="line"]) .hl-example b{background:var(--trail);padding-block:2px}
@@ -756,11 +770,12 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 #speechMarks [aria-pressed="true"]{font-weight:600;color:var(--green);background:var(--green2);
   border-color:color-mix(in srgb,var(--green) 28%,transparent)}
 #speechMarks .hl-styles [aria-pressed="true"]{background:var(--panel);box-shadow:0 1px 3px #2419040c}
-.hl-formats{display:grid;gap:2px}
-#speechMarks .hl-formats button{display:flex;align-items:center;width:100%;gap:9px;padding:6px 8px;white-space:nowrap}
-.hl-formats [aria-pressed="true"]:after{content:"";width:8px;height:4px;transform:rotate(-45deg);
+.hl-formats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#speechMarks .hl-formats button{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;width:100%;gap:7px;padding:10px 1px;font-size:11px}
+#speechMarks .hl-formats [aria-pressed="false"]{border-color:var(--line)}
+.hl-formats [aria-pressed="true"]:after{content:"";position:absolute;top:10px;right:9px;width:8px;height:4px;transform:rotate(-45deg);
   border:solid currentColor;border-width:0 0 1.7px 1.7px;margin:0 1px 3px auto}
-.hl-formats i{font:14px/17px Georgia,serif;width:26px;border-radius:4px;color:var(--ink)}
+.hl-formats i{font:17px/21px Georgia,serif;width:32px;border-radius:4px;color:var(--ink)}
 .hl-formats [data-hl-format]:not([data-hl-format="line"]) i{background:var(--trail)}
 .hl-formats [data-hl-format]:not([data-hl-format="box"]) i{text-decoration:underline 1.5px var(--rule);text-underline-offset:2px}
 #speechMarks.is-off .hl-example{opacity:.6}

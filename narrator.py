@@ -301,6 +301,9 @@ def trim_edge_tts_padding(samples, rate=SAMPLE_RATE, threshold=0.005,
     return done(trimmed, start)
 
 
+_BOUNDARY_PUNCT = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "‐": "-", "‑": "-"})
+
+
 def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RATE):
     """Turn the voice engine's word boundaries into [first_sample, last_sample, char_start, char_end].
 
@@ -311,7 +314,10 @@ def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RAT
     A word that cannot be found in the text is skipped, never guessed.
     """
     marks, cursor = [], 0
-    lowered = piece.lower()
+    # A provider may change casing or normalize punctuation. Prefer the
+    # FIRST matching occurrence, even if a later one has identical casing.
+    canonical = piece.translate(_BOUNDARY_PUNCT)
+    lowered = canonical.lower()
     for mark in words or ():
         try:
             seconds, duration, word = mark[:3]
@@ -329,9 +335,11 @@ def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RAT
             if not isinstance(found, int) or found < cursor or not piece.startswith(word, found):
                 continue
         else:
-            found = piece.find(word, cursor)
-        if found < 0 and len(lowered) == len(piece):
-            found = lowered.find(word.lower(), cursor)
+            needle = word.translate(_BOUNDARY_PUNCT)
+            if len(lowered) == len(piece) and len(needle.lower()) == len(word):
+                found = lowered.find(needle.lower(), cursor)
+            else:
+                found = canonical.find(needle, cursor)
         if found < 0 or (len(mark) != 4 and found - cursor > 80):
             continue
         cursor = found + len(word)

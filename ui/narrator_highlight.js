@@ -15,7 +15,7 @@ let lastManual=-Infinity, navigating=false, retryPageAt=0, warned=false;
 function paintSettings(){
   button.classList.toggle('is-on',enabled);
   button.setAttribute('aria-pressed',String(enabled));
-  button.title=enabled?'Turn off highlighting · Customize in Contents':'Turn on highlighting · Customize in Contents';
+  button.title=enabled?'Turn off highlighting · Customize in Audio':'Turn on highlighting · Customize in Audio';
   toggle.setAttribute('aria-checked',String(enabled));
   toggle.classList.toggle('is-on',enabled);
   panel.classList.toggle('is-off',!enabled);
@@ -116,14 +116,14 @@ function geometry(holder, page, entries){
   const bounds=holder.getBoundingClientRect(), w=bounds.width, h=bounds.height;
   if(!w||!h)return null;
   const range=new Range();
-  const result=entries.map(([, ,number,rtl,locations])=>{
+  const result=entries.map(([, ,number,rtl,locations],i)=>{
     const boxes=[];
-    function add(x,y,right,bottom){
+    function add(x,y,right,bottom,source){
       x=clamp(x); y=clamp(y); right=clamp(right); bottom=clamp(bottom);
-      if(right>x&&bottom>y)boxes.push({x,y,right,bottom,rtl});
+      if(right>x&&bottom>y)boxes.push({x,y,right,bottom,rtl,source});
     }
-    if(number===page)for(const loc of locations){
-      if(pdf)add(...loc);
+    if(number===page)for(const [j,loc] of locations.entries()){
+      if(pdf)add(...loc,layout.sources?.[i]?.[j]);
       else if(node?.nodeType===3&&loc[0]>=0&&loc[1]>loc[0]&&loc[1]<=node.length){
         range.setStart(node,loc[0]);range.setEnd(node,loc[1]);
         for(const r of range.getClientRects())
@@ -138,11 +138,26 @@ function geometry(holder, page, entries){
 // rectangle across a wrap, a column gutter or a large initial/title.
 function joins(a,b,w,h){
   if(!a||a.rtl!==b.rtl)return false;
-  const small=Math.min(a.bottom-a.y,b.bottom-b.y);
-  const large=Math.max(a.bottom-a.y,b.bottom-b.y);
+  const [line,order]=a.source||[], [other,index]=b.source||[];
+  const same=line!=null&&line===other;
+  const adjacent=order!=null&&Math.abs(order-index)===1;
+  const heightA=a.bottom-a.y, heightB=b.bottom-b.y;
+  const small=Math.min(heightA,heightB), large=Math.max(heightA,heightB);
   const overlap=Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y);
-  const gap=a.rtl?a.x-b.right:b.x-a.right;
-  return overlap>.62*small&&large<1.65*small&&gap>=-0.003&&gap<=Math.min(.018,.68*small*h/w);
+  if(overlap<.58*small||large>(same?2.45:1.75)*small)return false;
+  // Measure spacing in the rendered word's units, independent of zoom.
+  // OCR often gives a short letter a much smaller box than its neighbours.
+  const gap=(a.rtl?a.x-b.right:b.x-a.right)*w;
+  const em=large*h;
+  if(gap < -Math.min(.24*em, .45*(b.right-b.x)*w))return false;
+  if(same&&adjacent)return gap<=Math.min(.038*w,1.65*em);
+  // Individual PDF words can be exported as separate lines/blocks.
+  // Accept a normal justified space only if the baselines agree. Keep
+  // a stricter bound when another source word lies between these boxes.
+  const aligned=Math.abs(a.bottom-b.bottom)*h<.28*em;
+  if(aligned&&(adjacent||!a.source||!b.source))
+    return gap<=Math.min(.018*w,1.08*em);
+  return gap<=Math.min(.009*w,.55*em);
 }
 function rebuild(holder,page,index,active){
   let entries=layout.prefix.concat(layout.cues.slice(0,index+1));
@@ -170,6 +185,7 @@ function rebuild(holder,page,index,active){
       if(joins(row,b,w,h)){
         row.x=Math.min(row.x,b.x);row.right=Math.max(row.right,b.right);
         row.y=Math.min(row.y,b.y);row.bottom=Math.max(row.bottom,b.bottom);
+        row.source=b.source;
       }else{row={...b};rows.push(row)}
     }
   }
@@ -276,10 +292,13 @@ function render(){
   const next=layout.cues[index+1];
   const end=cue&&next&&next[0]-cue[1]<=clock.rate*.08?next[0]:cue?.[1];
   const active=!!cue&&sample<end&&!clock.silence;
+  follow(page,run);
+  // Audio controls can change while Reading has no layout. Redraw once
+  // the tab is visible instead of measuring zero-width text or PDF boxes.
+  if(!$('reading').classList.contains('active'))return;
   const horizon=clock.sample+clock.limit;
   if(delta<clock.limit&&((active&&(end<=horizon||parts.length>1||(style==='silk'&&!motion.matches)))||next?.[0]<=horizon))
     raf=requestAnimationFrame(render);
-  follow(page,run);
   if(page!==currentPage||navigating)return;
   const holder=content.querySelector(layout.kind==='pdf'?'.pdf-page-wrap':'[data-text-page]');
   if(!holder||Number(holder.dataset.page??holder.dataset.textPage)!==page)return;
@@ -360,6 +379,13 @@ document.addEventListener('heshmat:narrator',e=>{
     clearTimeout(timer);freeze();tick(++run);
   }
 });
+new MutationObserver(()=>{
+  if($('reading').classList.contains('active')&&enabled&&state!=='stopped'){
+    drawn=null;
+    clearTimeout(timer);
+    tick(++run);
+  }
+}).observe($('reading'),{attributes:true,attributeFilter:['class']});
 paintSettings();
 if(apiReady())load();else window.addEventListener('pywebviewready',load,{once:true});
 })();

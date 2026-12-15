@@ -119,22 +119,64 @@ def boundaries(text, timings, seconds, tokenizer, lang):
         return c.isalpha() and c not in 'ˈˌː'
     actual = [(i, t.phoneme) for i,t in enumerate(timings) if sound(t.phoneme)]
     expected = [''.join(c for c in r if sound(c)) for r in refs]
-    matcher = SequenceMatcher(None, ''.join(expected), ''.join(c for _,c in actual), autojunk=False)
-    mapping = {a+k:b+k for a,b,n in matcher.get_matching_blocks() for k in range(n)}
+    # Align in utterance order. Context changes vowels (e.g. "a" /eɪ/ →
+    # /ɐ/, "to" /tu/ → /tə/) and can erase the space between two words.
+    # A phone still has its own encoder start/end even inside a fused run.
+    from itertools import accumulate
+    cuts = set(accumulate(map(len, expected)))
+    source = ''.join(expected)
+    spoken = ''.join(c for _, c in actual)
+    matcher = SequenceMatcher(None, source, spoken, autojunk=False)
+    # Each reference sound points to an inclusive interval of actual phones.
+    # This also handles a single reference vowel expanding to a diphthong.
+    mapping = {a+k:(b+k, b+k) for a,b,n in matcher.get_matching_blocks() for k in range(n)}
+    vowels = set("aeiouɑɐɒæɛəɚɜɝɪɨᵻɔʊʌɤøœɘɞɶʏɯ")
+    for op, a, b, i, j in matcher.get_opcodes():
+        # British linking R belongs to the preceding word ("there is").
+        # Only absorb it at a word cut between two aligned vowels.
+        if (op == "insert" and a in cuts and 0 < a < len(source)
+                and spoken[i:j] == "ɹ" and source[a-1] in vowels and source[a] in vowels
+                and mapping.get(a-1, (None, None))[1] == i-1
+                and mapping.get(a, (None, None))[0] == j):
+            mapping[a-1] = (i-1, i)
+            continue
+        if op != "replace" or max(b-a, j-i) > 3:
+            continue
+        # A reduced vowel may replace a diphthong. Only use phones bounded
+        # by matches, and never distribute time according to text length.
+        if not (set(source[a:b]) <= vowels and set(spoken[i:j]) <= vowels):
+            continue
+        if a and mapping.get(a-1, (None, None))[1] != i-1:
+            continue
+        if b < len(source) and mapping.get(b, (None, None))[0] != j:
+            continue
+        if b-a == j-i:
+            mapping.update((a+k, (i+k, i+k)) for k in range(b-a))
+        elif not any(a < cut < b for cut in cuts):
+            mapping.update((k, (i, j-1)) for k in range(a, b))
+
+    def boundary(at):
+        if at <= 0 or at >= len(actual):
+            return True
+        return any(t.phoneme.isspace() or t.phoneme in ".,;:!?…—–"
+                   for t in timings[actual[at-1][0]+1:actual[at][0]])
+
     result, offset, previous = [], 0, 0
     for m, ref in zip(tokens, expected):
-        first = mapping.get(offset)
+        left = offset
         offset += len(ref)
-        last = mapping.get(offset-1)
-        if not ref or first is None or last is None or last-first+1 != len(ref):
+        if not ref or any(k not in mapping for k in range(left, offset)):
             continue
-        if any(mapping.get(offset-len(ref)+j) != first+j for j in range(len(ref))):
+        first, last = mapping[left][0], mapping[offset-1][1]
+        # Short words inside a longer run need corroboration on BOTH sides.
+        # This accepts "on the" spoken as /ɔnðə/ and rejects stray matches.
+        if not boundary(first) and (left == 0 or mapping.get(left-1, (None, None))[1] != first-1):
+            continue
+        if not boundary(last+1) and mapping.get(offset, (None, None))[0] != last+1:
+            continue
+        if any(mapping[k][0] > mapping[k-1][1]+1 for k in range(left+1, offset)):
             continue
         lo, hi = actual[first][0], actual[last][0]
-        if len(ref) < 3 and ((lo and not timings[lo-1].phoneme.isspace() and
-                             timings[lo-1].phoneme not in 'ˈˌ') or
-                            (hi+1 < len(timings) and sound(timings[hi+1].phoneme))):
-            continue
         begin, end = max(0.,timings[lo].start), min(seconds,timings[hi].end)
         if previous <= begin < end:
             result.append((begin, end-begin, m.group(), m.start()))
