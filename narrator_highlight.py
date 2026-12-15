@@ -43,17 +43,24 @@ def normalize_word(word):
 
 
 # ---------------------------------------------------------------- matching
+def _ends_sentence(text):
+    return str(text).rstrip("\"'”’)]}").endswith((".", "!", "?", "؟", "。", "…"))
+
+
 class WordStream:
     """Page words joined into one run of letters, remembering which word each came from."""
 
     def __init__(self, units):                      # units: [(word_text, payload)]
         self.words, self.payloads, self.starts, self.owner, self.exact = [], [], [], [], {}
+        self.breaks = set()
         parts = []
         for text, payload in units:
             word = normalize_word(text)
             if not word:
                 continue
             index = len(self.words)
+            if _ends_sentence(text):
+                self.breaks.add(index + 1)
             self.words.append(word)
             self.payloads.append(payload)
             self.starts.append(len(self.owner))
@@ -110,7 +117,16 @@ def _best_match(stream, spoken, i, position, word_start):
         near = length_at(ahead[0])
         # The next words win, unless another place continues far longer (a running
         # header or a pull quote repeating the first words of the text).
-        longer = [item for item in scored if item[0] >= near * 1.5 + 8]
+        # A complete second/third word distinguishes columns that begin
+        # with the same word, even if the remaining phrase is short.
+        def continues_phrase(item):
+            length, start = item
+            last = stream.owner[start + length - 1]
+            return (length > near and stream.is_start(start)
+                    and last >= stream.owner[start] + 2
+                    and start + length == stream.starts[last] + len(stream.words[last]))
+
+        longer = [item for item in scored if item[0] >= near * 1.5 + 8 or continues_phrase(item)]
         if not longer:
             return ahead[0], near
         scored = longer
@@ -118,7 +134,115 @@ def _best_match(stream, spoken, i, position, word_start):
     return j, length
 
 
-def align(stream, tokens, cursor=0):
+def _ordered_matches(tokens, reference, breaks=(), *, edited_breaks=None):
+    """Align a read-through to its source, allowing insertions and deletions.
+
+    A maximum-weight increasing chain of whole word pairs. The primary score
+    counts anchors. Neighbouring words break ties between repeated occurrences.
+    Each reference word can be used once, even across speech segment boundaries.
+    """
+    result = [[] for _ in tokens]
+    indices = [i for i, t in enumerate(tokens) if t]
+    spoken = [tokens[i] for i in indices]
+    if spoken == reference:
+        for j, i in enumerate(indices):
+            result[i] = [j]
+        return result
+
+    positions = {}
+    for j, word in enumerate(reference):
+        positions.setdefault(word, []).append(j)
+    # Pure insertions of words absent from the source need no search.
+    # This also keeps long passages of repeated words cheap to map.
+    shared = [i for i in indices if tokens[i] in positions]
+    if len(shared) == len(reference) and all(tokens[i] == reference[j] for j, i in enumerate(shared)):
+        for j, i in enumerate(shared):
+            result[i] = [j]
+        return result
+
+    # Fenwick tree of best chains for prefixes of the reference. Only visit
+    # actual word matches, not a dense matrix on every narrated page.
+    size = len(reference)
+    tree = [(0, 0, None)] * (size + 1)
+
+    def best_before(stop):
+        best = tree[0]
+        while stop:
+            if tree[stop][:2] >= best[:2]:
+                best = tree[stop]
+            stop -= stop & -stop
+        return best
+
+    previous = {}
+    for i, token in enumerate(spoken):
+        current = {}
+        # Descending positions prevent two matches for one spoken token.
+        for j in reversed(positions.get(token, ())):
+            count, score, chain = best_before(j)
+            # Prefer consecutive pairs within one sentence. In "People who
+            # smoke. People who do not smoke." deleting either sentence must
+            # leave the other intact, including its shared first/last words.
+            adjacent = previous.get(j - 1)
+            if adjacent and j not in breaks and adjacent[0] == count and adjacent[1] + 20 > score:
+                count, score, chain = adjacent
+                score += 20
+            # Prefer the occurrence that still closes its sentence when
+            # inserted text quotes part of the following printed phrase.
+            context = 0
+            if edited_breaks is not None and j + 1 in breaks and i + 1 in edited_breaks:
+                context += 5
+            for step in (1, -1):
+                for distance in range(1, 5):
+                    a, b = i + step * distance, j + step * distance
+                    if (b if step == 1 else b + 1) in breaks:
+                        break
+                    if not (0 <= a < len(spoken) and 0 <= b < size and spoken[a] == reference[b]):
+                        break
+                    context += distance
+            item = (count + 1, score + context, (i, j, chain))
+            current[j] = item
+            k = j + 1
+            while k <= size:
+                if item[:2] > tree[k][:2]:
+                    tree[k] = item
+                k += k & -k
+        previous = current
+
+    anchors = [(len(spoken), size)]
+    chain = best_before(size)[2]
+    while chain:
+        i, j, chain = chain
+        result[indices[i]] = [j]
+        anchors.append((i, j))
+
+    # Recover split words (including end-of-line hyphens) only inside a
+    # bounded gap whose *entire* letter sequence agrees. An inserted suffix
+    # must never be able to borrow letters from the next printed word.
+    a = b = 0
+    for i, j in reversed(anchors):
+        if i > a and j > b:
+            if "".join(spoken[a:i]) == "".join(reference[b:j]):
+                k, end, offset = b, len(reference[b]), 0
+                for n in range(a, i):
+                    offset += len(spoken[n])
+                    while end < offset:
+                        result[indices[n]].append(k)
+                        k += 1
+                        end += len(reference[k])
+                    result[indices[n]].append(k)
+                    if end == offset and k + 1 < j:
+                        k += 1
+                        end += len(reference[k])
+            elif (i == a + 1 and j == b + 1
+                  and ((a and i < len(spoken)) or (edited_breaks is not None and len(anchors) > 1))):
+                # One-for-one correction between anchors, or a single saved
+                # change bounded by a page edge and an unchanged neighbour.
+                result[indices[a]] = [b]
+        a, b = i + 1, j + 1
+    return result
+
+
+def _layout_matches(stream, tokens, cursor=0):
     """Match normalized spoken ``tokens`` to page words.
 
     Returns ``(words_per_token, end_position)``. The page words need not be in
@@ -147,7 +271,7 @@ def align(stream, tokens, cursor=0):
             if index is not None:
                 match = stream.starts[index], len(tokens[number])
         if match is None:
-            i += 1
+            i = token_start[number] + len(tokens[number])
             continue
         j, length = match
         record(i, j, length)
@@ -161,6 +285,25 @@ def align(stream, tokens, cursor=0):
         matched = sum(found[w] for w in words)
         result.append(words if token and matched * 2 >= len(token) else [])
     return result, (end if end is not None else int(cursor))
+
+
+def align(stream, tokens, cursor=0):
+    """Map reading order to physical order, including PDFs with reversed columns."""
+    if cursor:
+        return _layout_matches(stream, tokens, cursor)
+    ordered = _ordered_matches(tokens, stream.words, stream.breaks)
+    if any(t and not hit for t, hit in zip(tokens, ordered)):
+        # Only allow a jump when physical extraction actually rearranged
+        # complete runs of text. Never use this path for edits to a transcript.
+        layout, end = _layout_matches(stream, tokens)
+        flat = [w for row in layout for w in row]
+        if (len(flat) == len(set(flat)) and flat != sorted(flat)
+                and sum(map(bool, layout)) > sum(map(bool, ordered))
+                and all(not row or "".join(stream.words[w] for w in row) == t
+                        for row, t in zip(layout, tokens))):
+            return layout, end
+    last = next((row[-1] for row in reversed(ordered) if row), None)
+    return ordered, 0 if last is None else stream.starts[last] + len(stream.words[last])
 
 
 def merge_rects(rects):
@@ -249,6 +392,12 @@ class PdfWords:
         self._scans = {}                             # page -> None while running, else words
         self._page_aspect = {}                       # page -> page height / width
 
+    def edit_sources(self, page):
+        """Keep the original PDF/OCR reading order separate from the user's text."""
+        if self.ocr is not None and getattr(self.ocr, "is_page_edited", lambda _: False)(page):
+            return self.ocr._raw_text(page), self.ocr.page_text(page)
+        return None
+
     def __call__(self, page):
         with self._lock:
             if page in self._cache:
@@ -258,7 +407,9 @@ class PdfWords:
             native = self._native(page)
             if self.ocr is None:
                 return self._keep(page, native)
-            wanted = {normalize_word(t) for t in self.ocr.page_text(page).split()} - {""}
+            edit = self.edit_sources(page)
+            source = (edit[0] or edit[1]) if edit else self.ocr.page_text(page)
+            wanted = {normalize_word(t) for t in source.split()} - {""}
             if not wanted:
                 return native
 
@@ -451,7 +602,6 @@ class _Segment:
         # A sentence cut at the bottom of a page is spoken with the next page's text.
         self.first_page = max(0, self.page - 2, min(int(first_page), self.page)) if carry else self.page
         self.carry_chars = len(normalize_text(carry))
-        self.carry_letters = len(normalize_word(carry))
 
 
 class HighlightTracker:
@@ -463,58 +613,90 @@ class HighlightTracker:
         self._lock = threading.RLock()
         self._segments = {}
         self._by_page = {}
+        self._edited_with_geometry = set()
         self._matched = {}                           # segment -> [[payload, ...] per token]
 
     def add(self, index, text, page, first_page=None, carry=""):
         segment = _Segment(text, page, page if first_page is None else first_page, carry)
         with self._lock:
             self._segments[index] = segment
-            self._by_page.setdefault(segment.page, []).append(index)
+            group = self._by_page.setdefault(segment.page, [])
+            if group and group[0] in self._matched:
+                for number in group:
+                    self._matched.pop(number, None)
+            group.append(index)
 
     def prepare(self, page):
         """Measure a page ahead of the voice (scanned pages take a few seconds)."""
         self.words(page)
 
-    def _stream(self, first_page, page):
+    def _edited_units(self, physical, original, edited):
+        # Bind original reading order to geometry first. Only this step may
+        # jump columns. Keep one slot per edited word, including empty slots
+        # for insertions. Use the full saved page even when Smart Pause has
+        # carried its last sentence into the next page's audio.
+        stream = WordStream(physical)
+        source = WordStream((t, None) for t in original.split()) if original else stream
+        boxes, _ = align(stream, source.words)
+        transcript = WordStream((t, t) for t in edited.split())
+        hits = _ordered_matches(transcript.words, source.words, source.breaks, edited_breaks=transcript.breaks)
+        return [(t, [stream.payloads[w] for j in row for w in boxes[j]])
+                for t, row in zip(transcript.payloads, hits)]
+
+    def _map_page(self, first, page, tokens, tail=False):
         units = []
-        for number in range(first_page, page + 1):
+        edited = False
+        for number in range(first, page + 1):
             words = self.words(number)
             if words is None:
                 return None
-            for order, record in enumerate(words):
-                text, box = record[0], record[1]
-                line_id = record[2] if len(record) > 2 else None
-                units.append((text, (number, order, box, line_id)))
-        return WordStream(units)
+            physical = [(r[0], (number, i, r[1], r[2] if len(r) > 2 else None))
+                        for i, r in enumerate(words)]
+            edit = self.words.edit_sources(number) if hasattr(self.words, "edit_sources") else None
+            if edit:
+                edited = True
+                if physical:
+                    self._edited_with_geometry.add(number)
+                units.extend(self._edited_units(physical, *edit))
+            else:
+                units.extend((t, [payload]) for t, payload in physical)
+
+        stream = WordStream(units)
+        if tail:
+            # Matching a carried suffix from its end favours the last occurrence.
+            size = len(stream.words)
+            hits = _ordered_matches(tokens[::-1], stream.words[::-1], {size - b for b in stream.breaks})
+            hits = [[size - 1 - w for w in reversed(row)] for row in reversed(hits)]
+        elif edited:
+            hits = _ordered_matches(tokens, stream.words, stream.breaks)
+        else:
+            hits, _ = align(stream, tokens)
+        return [[box for j in row for box in stream.payloads[j]] for row in hits]
 
     def _match(self, index):
         if index in self._matched:
             return self._matched[index]
         page = self._segments[index].page
-        last = None                                  # (page, order) of the last matched word
-        for number in self._by_page[page]:           # earlier segments first: repeated phrases stay in order
+        group = self._by_page[page]
+        tokens, carries = [], {}
+        for number in group:
             segment = self._segments[number]
-            if number not in self._matched:
-                stream = self._stream(segment.first_page, page)
-                if stream is None:
+            cut = 0
+            if segment.first_page < page:
+                cut = sum(a < segment.carry_chars for a, _ in segment.spans)
+                carries[number] = self._map_page(segment.first_page, page - 1, segment.tokens[:cut], tail=True)
+                if carries[number] is None:
                     return None
-                cursor = 0
-                own = next((i for i, p in enumerate(stream.payloads) if p[0] == page), None)
-                if segment.first_page < page:
-                    end = stream.starts[own] if own is not None else len(stream.text)
-                    cursor = max(0, end - segment.carry_letters - 200)
-                elif last is not None:
-                    for i, payload in enumerate(stream.payloads):
-                        if payload[:2] == last:
-                            cursor = stream.starts[i] + len(stream.words[i])
-                            break
-                words, _ = align(stream, segment.tokens, cursor)
-                self._matched[number] = [[stream.payloads[w] for w in found] for found in words]
-            for found in self._matched[number]:
-                if found and found[-1][0] == page:
-                    last = found[-1][:2]
-            if number == index:
-                break
+            tokens.extend(segment.tokens[cut:])
+        mapped = self._map_page(page, page, tokens)
+        if mapped is None:
+            return None
+        offset = 0
+        for number in group:
+            prefix = carries.get(number, [])
+            end = offset + len(self._segments[number].tokens) - len(prefix)
+            self._matched[number] = prefix + mapped[offset:end]
+            offset = end
         for number in [n for n in self._matched if self._segments[n].page < page - KEEP_PAGES]:
             del self._matched[number]
         return self._matched[index]
@@ -563,7 +745,9 @@ class HighlightTracker:
             cues = [locate(m) for m in marks]
             return {"kind": self.kind, "segment": index, "page": segment.page,
                     "prefix": prefix, "cues": cues, "sources": geometry,
-                    "unavailable": bool(cues and not any(row[4] for row in cues))}
+                    # An inserted passage with no printed counterpart is normal.
+                    "unavailable": bool(cues and not any(row[4] for row in cues)
+                                        and not all(row[2] in self._edited_with_geometry for row in cues))}
 
     def locate(self, index, start, end):
         """Where characters ``start:end`` of segment ``index`` are:
