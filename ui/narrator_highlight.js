@@ -1,259 +1,365 @@
-/* Heshmat — smooth narrator highlight.
-   The service reports the real playhead fraction inside the current spoken word.
-   This UI reveals that word from its first character to its last, while retaining
-   completed words until the paragraph changes. PDF fragments remain independent. */
+/* Each timing sheet contains a paragraph prefix and one chunk's word marks.
+   The device clock selects the word. Animation only fills the short interval
+   between two clock samples and stops at the end of submitted audio. */
 (()=>{
-const button=$('highlightToggle'),content=$('paperContent');
-const NAME='heshmat-narrator',POLL_MS=40,SCROLL_GRACE_MS=4000;
-let enabled=true,playing=false,running=false,run=0,timer=null,saving=Promise.resolve();
-let needsFollow=false;
-let narratorPage=null,currentWordKey='',paragraphKey='';
-let permanentBoxes=[],activeBoxes=[],completedTextRanges=[],activeTextRanges=[];
-let lastScrollByUser=-SCROLL_GRACE_MS,seekSerial=null;
-const warned=new Set();
+'use strict';
+const button=$('highlightToggle'), toggle=$('hlSwitch'), panel=$('speechMarks');
+const content=$('paperContent'), motion=matchMedia('(prefers-reduced-motion: reduce)');
+const choices=[...panel.querySelectorAll('[aria-pressed]')];
+const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(x,hi));
+let enabled=true, style='soft', format='both', saving=Promise.resolve(), revision=0;
+let state='stopped', run=0, timer=0, raf=0, seekSerial=null, narratorPage=null;
+let sheet=null, layout=null, clock=null, layer=null, drawn=null, parts=[];
+let lastManual=-Infinity, navigating=false, retryPageAt=0, warned=false;
 
-function paintButton(){
+function paintSettings(){
   button.classList.toggle('is-on',enabled);
   button.setAttribute('aria-pressed',String(enabled));
-  button.title=enabled?'Highlight: on (click to turn off)':'Highlight: off (click to turn on)';
+  button.title=enabled?'Turn off highlighting · Customize in Contents':'Turn on highlighting · Customize in Contents';
+  toggle.setAttribute('aria-checked',String(enabled));
+  toggle.classList.toggle('is-on',enabled);
+  panel.classList.toggle('is-off',!enabled);
+  panel.dataset.style=style;
+  panel.dataset.format=format;
+  for(const el of choices){
+    const selected=el.dataset.hlStyle===style||el.dataset.hlFormat===format;
+    el.setAttribute('aria-pressed',String(selected));
+  }
 }
-function removeBoxes(items){for(const item of items){const box=item.box||item;if(box&&box.parentNode)box.remove()}}
-function clear(){
-  removeBoxes(permanentBoxes);removeBoxes(activeBoxes);
-  permanentBoxes=[];activeBoxes=[];completedTextRanges=[];activeTextRanges=[];
-  if(window.CSS&&CSS.highlights)CSS.highlights.delete(NAME);
-  currentWordKey='';paragraphKey='';needsFollow=true;
-}
-function commitCurrentWord(nextTextStart=null){
-  // The next word has started, so the current word is now fully read.
-  // Include only ordinary inter-word spaces; never bridge a line or paragraph break.
-  if(activeTextRanges.length&&Number.isInteger(nextTextStart)){
-    const last=activeTextRanges[activeTextRanges.length-1];
-    if(nextTextStart>last.end&&nextTextStart-last.end<=8){
-      const gap=last.node.textContent.slice(last.end,nextTextStart);
-      if(/^[ \t\u00a0]+$/.test(gap))last.end=nextTextStart;
+function persist(name,...args){
+  const version=++revision;
+  saving=saving.then(async()=>{
+    try{
+      const result=await callApi(name,...args);
+      if(!result?.ok)throw new Error(result?.error||'Could not save highlight settings.');
+    }catch(error){
+      toast(error.message);
+      if(version===revision)await load();
     }
-  }
-  for(const item of activeBoxes){setBoxProgress(item,1);permanentBoxes.push(item.box)}
-  activeBoxes=[];
-  for(const item of activeTextRanges){
-    const range=makeRange(item.node,item.start,item.end);
-    if(range)completedTextRanges.push(range);
-  }
-  activeTextRanges=[];
+  });
+  return saving;
 }
-function warnOnce(key,message){if(!warned.has(key)){warned.add(key);toast(message)}}
+function toggleEnabled(){
+  enabled=!enabled;
+  paintSettings();
+  restart(false);
+  persist('narrator_highlight',enabled).then(()=>{if(enabled)restart()});
+}
+button.addEventListener('click',toggleEnabled);
+toggle.addEventListener('click',toggleEnabled);
+for(const el of choices)el.addEventListener('click',()=>{
+  if(el.getAttribute('aria-pressed')==='true')return;
+  style=el.dataset.hlStyle||style;
+  format=el.dataset.hlFormat||format;
+  paintSettings();
+  drawn=null;
+  render();
+  persist('save_setting','highlight_appearance',{style,format});
+});
+async function load(){
+  const version=revision;
+  try{
+    const settings=await callApi('get_settings');
+    if(version!==revision)return;
+    const appearance=settings.highlight_appearance;
+    enabled=settings.narrator_highlight!==false;
+    style=appearance?.style==='silk'?'silk':'soft';
+    format=['box','line','both'].includes(appearance?.format)?appearance.format:'both';
+    paintSettings();
+    restart();
+  }catch(error){toast(error.message)}
+}
+
+// Geometry is only measured at a word boundary, on reflow or on a page swap.
+const resize=new ResizeObserver(()=>{drawn=null;render()});
+function erase(){
+  resize.disconnect();
+  layer?.remove();
+  layer=drawn=null;
+  parts=[];
+}
+function clear(){
+  cancelAnimationFrame(raf);
+  clock=layout=sheet=null;
+  narratorPage=null;
+  erase();
+}
 function noteSeekSerial(value){
-  if(value===undefined||value===null)return;
+  if(value==null)return;
   const serial=Number(value);
   if(!Number.isFinite(serial))return;
   if(seekSerial===null||serial>seekSerial){seekSerial=serial;clear();}
 }
 function acceptPosition(r){
-  // A seek starts a new highlight run: discard completed words from before the
-  // jump, and ignore a poll that was already in flight when the seek happened.
-  if(r&&r.seek!==undefined&&r.seek!==null){
-    const serial=Number(r.seek);
-    if(Number.isFinite(serial)){
-      if(seekSerial!==null&&serial<seekSerial)return false;
-      noteSeekSerial(serial);
-    }
-  }
+  const serial=Number(r.seek);
+  if(seekSerial!==null&&serial<seekSerial)return false;
+  noteSeekSerial(serial);
   return true;
 }
-function clamp(value,min,max){return Math.max(min,Math.min(max,value))}
-function charStep(progress,count){
-  const n=Math.max(1,Number(count)||1);
-  return clamp(Math.floor(clamp(progress,0,1)*n+1e-7)/n,0,1);
+function keepInView(item){
+  if(!item||pagePan||performance.now()-lastManual<4000)return;
+  const view=content.getBoundingClientRect(), word=item.getBoundingClientRect();
+  if(!view.height||!word.width)return;
+  let top=content.scrollTop,left=content.scrollLeft;
+  if(word.top<view.top+view.height*.08||word.bottom>view.bottom-view.height*.15)
+    top+=word.top-view.top-view.height*.3;
+  if(word.left<view.left+8||word.right>view.right-8)
+    left+=word.left-view.left-view.width*.25;
+  if(Math.abs(top-content.scrollTop)>1||Math.abs(left-content.scrollLeft)>1)
+    content.scrollTo({top,left,behavior:motion.matches?'instant':'smooth'});
 }
+for(const type of ['wheel','pointerdown','touchstart'])
+  content.addEventListener(type,()=>{lastManual=performance.now()},{passive:true});
 
-/* ---------- PDF image pages ---------- */
-function orderedParts(rects,rtl){
-  const parts=(rects||[]).map(rect=>({rect,weight:Math.max(0,Number(rect[2])-Number(rect[0]))}));
-  parts.sort((a,b)=>{
-    const ah=Math.max(.0001,a.rect[3]-a.rect[1]),bh=Math.max(.0001,b.rect[3]-b.rect[1]);
-    const rowTolerance=Math.min(ah,bh)*.45;
-    if(Math.abs(a.rect[1]-b.rect[1])>rowTolerance)return a.rect[1]-b.rect[1];
-    return rtl ? b.rect[2]-a.rect[2] : a.rect[0]-b.rect[0];
+function geometry(holder, page, entries){
+  const pdf=layout.kind==='pdf', node=holder.firstChild;
+  const bounds=holder.getBoundingClientRect(), w=bounds.width, h=bounds.height;
+  if(!w||!h)return null;
+  const range=new Range();
+  const result=entries.map(([, ,number,rtl,locations])=>{
+    const boxes=[];
+    function add(x,y,right,bottom){
+      x=clamp(x); y=clamp(y); right=clamp(right); bottom=clamp(bottom);
+      if(right>x&&bottom>y)boxes.push({x,y,right,bottom,rtl});
+    }
+    if(number===page)for(const loc of locations){
+      if(pdf)add(...loc);
+      else if(node?.nodeType===3&&loc[0]>=0&&loc[1]>loc[0]&&loc[1]<=node.length){
+        range.setStart(node,loc[0]);range.setEnd(node,loc[1]);
+        for(const r of range.getClientRects())
+          add((r.left-bounds.left)/w,(r.top-bounds.top)/h,(r.right-bounds.left)/w,(r.bottom-bounds.top)/h);
+      }
+    }
+    return boxes;
   });
-  return parts;
+  return {result,w,h};
 }
-function setBoxProgress(item,fraction){
-  const [x0,y0,x1,y1]=item.rect;
-  const f=clamp(fraction,0,1),width=Math.max(0,(x1-x0)*f);
-  const left=item.rtl?x1-width:x0;
-  // A sub-pixel overlap hides seams between neighboring word cells without
-  // expanding a highlight into a different line or text block.
-  const seam=f>0?0.8:0;
-  item.box.style.left=item.rtl?`calc(${left*100}% - ${seam}px)`:`${left*100}%`;
-  item.box.style.width=`calc(${width*100}% + ${seam}px)`;
-  item.box.style.top=`${y0*100}%`;
-  item.box.style.height=`${(y1-y0)*100}%`;
-  item.box.style.opacity=f>0?'1':'0';
+// Only adjacent physical runs may share whitespace. Never make a bounding
+// rectangle across a wrap, a column gutter or a large initial/title.
+function joins(a,b,w,h){
+  if(!a||a.rtl!==b.rtl)return false;
+  const small=Math.min(a.bottom-a.y,b.bottom-b.y);
+  const large=Math.max(a.bottom-a.y,b.bottom-b.y);
+  const overlap=Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y);
+  const gap=a.rtl?a.x-b.right:b.x-a.right;
+  return overlap>.62*small&&large<1.65*small&&gap>=-0.003&&gap<=Math.min(.018,.68*small*h/w);
 }
-function updatePdf(r,progress){
-  const wrap=content.querySelector('.pdf-page-wrap');
-  if(!wrap||Number(wrap.dataset.page)!==r.page||!Array.isArray(r.rects)||!r.rects.length)return null;
-  const image=wrap.querySelector('img');
-  if(!image||!image.complete||!image.naturalWidth)return null;
-
-  const parts=orderedParts(r.rects,!!r.rtl);
-  const total=parts.reduce((sum,p)=>sum+p.weight,0);
-  if(!total)return null;
-  const overall=charStep(progress,r.char_count);
-  let remaining=overall*total;
-
-  // Keep each physical fragment in its own overlay. Never draw a union between
-  // distant positions, columns, or lines on the page.
-  if(activeBoxes.length!==parts.length||activeBoxes.some(item=>item.box.parentNode!==wrap)){
-    removeBoxes(activeBoxes);activeBoxes=[];
-    for(const part of parts){
-      const box=document.createElement('div');
-      box.className='narrator-hl glide';
-      box.style.borderRadius='0';
-      box.setAttribute('aria-hidden','true');
-      box.style.transition='left 45ms linear,width 45ms linear,opacity 45ms linear';
-      wrap.append(box);
-      activeBoxes.push({box,rect:part.rect,rtl:!!r.rtl});
+function rebuild(holder,page,index,active){
+  let entries=layout.prefix.concat(layout.cues.slice(0,index+1));
+  // Text books can have several paragraphs in a single audio segment.
+  if(layout.kind==='text'&&entries.length){
+    const text=holder.firstChild?.textContent||'';
+    for(let i=entries.length-1;i>0;i--){
+      const end=entries[i-1][4].at(-1)?.[1], start=entries[i][4][0]?.[0];
+      if(end!=null&&start!=null&&/\n[ \t\r]*\n/.test(text.slice(end,start))){
+        entries=entries.slice(i);
+        break;
+      }
     }
   }
-  let firstVisible=null;
-  parts.forEach((part,index)=>{
-    const local=part.weight?clamp(remaining/part.weight,0,1):0;
-    remaining=Math.max(0,remaining-part.weight);
-    const item=activeBoxes[index];
-    item.rect=part.rect;item.rtl=!!r.rtl;
-    setBoxProgress(item,local);
-    if(!firstVisible&&local>0)firstVisible=item;
+  const measured=geometry(holder,page,entries);
+  if(!measured)return false;
+  const {result,w,h}=measured, focus=active?result.pop():[];
+  const rows=[];
+  let row=null;
+  for(const boxes of result){
+    if(!boxes.length)row=null;
+    for(const b of boxes){
+      if(focus.some(f=>f.x===b.x&&f.y===b.y&&f.right===b.right&&f.bottom===b.bottom))continue;
+      if(row&&row.x<=b.x&&row.right>=b.right&&row.y<=b.y&&row.bottom>=b.bottom)continue;
+      if(joins(row,b,w,h)){
+        row.x=Math.min(row.x,b.x);row.right=Math.max(row.right,b.right);
+        row.y=Math.min(row.y,b.y);row.bottom=Math.max(row.bottom,b.bottom);
+      }else{row={...b};rows.push(row)}
+    }
+  }
+  if(focus.length&&joins(row,focus[0],w,h)){
+    const first=focus[0];
+    if(first.rtl)row.x=first.right;else row.right=first.x;
+    first.joined=row.joined=true;
+    first.y=row.y=Math.min(first.y,row.y);
+    first.bottom=row.bottom=Math.max(first.bottom,row.bottom);
+  }
+  if(layer?.parentNode!==holder){
+    erase();
+    layer=document.createElement('div');
+    layer.className='hl-layer';
+    layer.setAttribute('aria-hidden','true');
+    holder.append(layer);
+    resize.observe(holder);
+  }
+  layer.dataset.style=style;
+  const fragment=document.createDocumentFragment();
+  function mark(b,kind,line=false){
+    const el=document.createElement('i');
+    el.className='narrator-hl '+kind+(b.joined?' hl-joined':'')+(b.rtl?' hl-rtl':'');
+    el.style.left=b.x*100+'%';
+    el.style.width=(b.right-b.x)*100+'%';
+    el.style.top=(line?b.bottom:b.y)*100+'%';
+    if(!line)el.style.height=(b.bottom-b.y)*100+'%';
+    fragment.append(el);
+    return el;
+  }
+  if(format!=='line')for(const b of rows)mark(b,'hl-read');
+  parts=focus.map(b=>{
+    const box=format!=='line'?mark(b,'hl-focus'):null;
+    const track=format!=='box'&&style==='silk'?mark(b,'hl-track',true):null;
+    const rule=format!=='box'?mark(b,'hl-rule',true):null;
+    return {box,rule,track,rtl:b.rtl,width:b.right-b.x};
   });
-  if(!firstVisible)return null;
-  return ()=>{
-    const page=wrap.getBoundingClientRect(),box=firstVisible.box.getBoundingClientRect();
-    return {top:box.top,bottom:box.bottom,left:box.left,right:box.right,height:box.height};
-  };
+  layer.replaceChildren(fragment);
+  drawn={index,active,holder,total:parts.reduce((s,p)=>s+p.width,0),followed:-1};
+  return true;
 }
-
-/* ---------- EPUB / TXT / DOCX text pages ---------- */
-function makeRange(node,start,end){
-  if(!node||end<=start||start<0||end>node.length)return null;
-  const range=new Range();range.setStart(node,start);range.setEnd(node,end);return range;
-}
-function updateText(r,progress){
-  const holder=content.querySelector('[data-text-page]');
-  const node=holder&&holder.firstChild;
-  if(!node||Number(holder.dataset.textPage)!==r.page||!Array.isArray(r.ranges)||!r.ranges.length||!(window.CSS&&CSS.highlights))return null;
-  if(activeTextRanges.length&&activeTextRanges[0].node!==node){activeTextRanges=[];completedTextRanges=[]}
-  if(!activeTextRanges.length){
-    activeTextRanges=r.ranges.filter(([a,b])=>b>a&&b<=node.length).map(([a,b])=>({node,start:a,end:b}));
+function animate(progress){
+  let remaining=drawn.total*progress, current=0;
+  for(const [i,p] of parts.entries()){
+    if(remaining>0)current=i;
+    const f=clamp(remaining/p.width);
+    remaining-=p.width;
+    if(i>0){
+      const visibility=remaining+p.width>0?'visible':'hidden';
+      for(const node of [p.box,p.rule,p.track])if(node)node.style.visibility=visibility;
+    }
+    if(style==='silk'&&!motion.matches){
+      const amount=.09+.91*f;
+      if(p.rule)p.rule.style.transform='scaleX('+amount+')';
+      if(p.box){
+        const clip=(1-amount)*100+'%';
+        p.box.style.clipPath=p.rtl?'inset(0 0 0 '+clip+')':'inset(0 '+clip+' 0 0)';
+      }
+    }
   }
-  if(!activeTextRanges.length)return null;
-  const fraction=charStep(progress,activeTextRanges.reduce((n,item)=>n+item.end-item.start,0));
-  const total=activeTextRanges.reduce((n,item)=>n+item.end-item.start,0);
-  let remaining=Math.ceil(total*fraction),visible=[];
-  for(const item of activeTextRanges){
-    const length=item.end-item.start;
-    const take=clamp(remaining,0,length);
-    const range=makeRange(item.node,item.start,item.start+take);
-    if(range)visible.push(range);
-    remaining=Math.max(0,remaining-length);
+  if(parts.length&&drawn.followed!==current){
+    drawn.followed=current;
+    keepInView(parts[current].box||parts[current].rule);
   }
-  CSS.highlights.set(NAME,new Highlight(...completedTextRanges,...visible));
-  const first=visible[0];
-  return first?()=>first.getBoundingClientRect():null;
 }
-
-/* ---------- following ---------- */
-function keepInView(rect){
-  if(pagePan||performance.now()-lastScrollByUser<SCROLL_GRACE_MS)return;
-  const view=content.getBoundingClientRect(),word=rect();
-  if(!view.height||!word.height)return;
-  let top=content.scrollTop,left=content.scrollLeft,move=false;
-  if(word.top<view.top+view.height*.08||word.bottom>view.bottom-view.height*.15){top+=word.top-view.top-view.height*.3;move=true}
-  if(word.left<view.left+8||word.right>view.right-8){left+=word.left-view.left-view.width*.25;move=true}
-  if(move)content.scrollTo({top,left,behavior:'smooth'});
+function cueIndex(cues,sample){
+  let lo=0, hi=cues.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(cues[mid][0]<=sample)lo=mid+1;else hi=mid;
+  }
+  return lo-1;
 }
-async function followPage(page){
-  if(page===narratorPage)return;
-  const previousPage=narratorPage;
+async function follow(page,token){
+  if(navigating||narratorPage===page||performance.now()<retryPageAt)return;
   narratorPage=page;
-  if(page===currentPage){if(previousPage!==null)clear();return}
-  clear();
-  await goToPage(page+1);
-  if(currentPage!==page){narratorPage=null;return}
-  content.scrollTop=0;content.scrollLeft=0;
-}
-
-async function show(r,token){
-  if(!acceptPosition(r))return;
-  if(!activeBook||String(activeBook.id)!==r.book){clear();return}
-  // A pause/silence between words does not erase any already-read text.
-  if(r.page===undefined||r.page===null)return;
-  await followPage(r.page);
-  if(token!==run||!acceptPosition(r)||r.page!==currentPage)return;
-  if(r.untimed){
-    if(String(r.segment)!==paragraphKey)clear();
-    warnOnce('untimed','Word timing unavailable for this passage. Highlighting resumes automatically.');
-    return;
-  }
-
-  const paragraph=String(r.segment??String(r.key||'').split(':',1)[0]);
-  if(!paragraph)return;
-  if(paragraph!==paragraphKey){clear();paragraphKey=paragraph}
-  if(r.pending)return;
-  if(r.unavailable){warnOnce(`${r.book}:${r.page}`,`Highlight is not available on page ${r.page+1}: no word positions.`);return}
-  if(!r.key)return;
-
-  const newWord=r.key!==currentWordKey;
-  if(newWord){
-    const nextTextStart=r.kind==='text'&&Array.isArray(r.ranges)&&r.ranges.length?Number(r.ranges[0][0]):null;
-    commitCurrentWord(Number.isInteger(nextTextStart)?nextTextStart:null);
-    currentWordKey=r.key;needsFollow=true;
-  }
-  const progress=Number.isFinite(Number(r.progress))?clamp(Number(r.progress),0,1):1;
-  const rect=r.kind==='text'?updateText(r,progress):updatePdf(r,progress);
-  if(needsFollow&&rect){keepInView(rect);needsFollow=false}
-}
-
-async function tick(token){
-  let wait=POLL_MS;
+  if(page===currentPage)return;
+  navigating=true;
+  erase();
   try{
-    const r=await callApi('narrator_position');
+    const book=activeBook;
+    await goToPage(page+1,()=>token===run&&activeBook===book&&narratorPage===page);
     if(token!==run)return;
-    if(!acceptPosition(r))wait=POLL_MS;
-    else if(!r.active){clear();wait=300}
-    else{await show(r,token);if(r.paused)wait=120}
-  }catch(e){wait=1000}
+    if(currentPage===page){content.scrollTop=0;content.scrollLeft=0}
+    else {narratorPage=null;retryPageAt=performance.now()+800}
+  }finally{
+    navigating=false;
+    if(token!==run)narratorPage=null;
+    render();
+  }
+}
+function render(){
+  cancelAnimationFrame(raf);
+  if(!clock||!layout||!enabled)return;
+  if(String(activeBook?.id)!==clock.book){erase();return}
+  const elapsed=Math.max(0,performance.now()-clock.stamp);
+  const delta=Math.min(elapsed*clock.rate/1000,clock.limit);
+  const sample=clock.sample+delta;
+  const index=cueIndex(layout.cues,sample);
+  const cue=layout.cues[index];
+  const page=cue?.[2]??layout.prefix.at(-1)?.[2]??layout.cues[0]?.[2]??layout.page;
+  // Brief articulation gaps should not flicker. Never extend into a later
+  // word, Smart Pause, or an untimed passage.
+  const next=layout.cues[index+1];
+  const end=cue&&next&&next[0]-cue[1]<=clock.rate*.08?next[0]:cue?.[1];
+  const active=!!cue&&sample<end&&!clock.silence;
+  const horizon=clock.sample+clock.limit;
+  if(delta<clock.limit&&((active&&(end<=horizon||parts.length>1||(style==='silk'&&!motion.matches)))||next?.[0]<=horizon))
+    raf=requestAnimationFrame(render);
+  follow(page,run);
+  if(page!==currentPage||navigating)return;
+  const holder=content.querySelector(layout.kind==='pdf'?'.pdf-page-wrap':'[data-text-page]');
+  if(!holder||Number(holder.dataset.page??holder.dataset.textPage)!==page)return;
+  if(layout.kind==='pdf'&&!holder.firstChild?.naturalWidth)return;
+  if(drawn?.holder!==holder||drawn.index!==index||drawn.active!==active){
+    if(!rebuild(holder,page,index,active))return;
+  }
+  if(active)animate(clamp((sample-cue[0])/Math.max(1,cue[1]-cue[0])));
+}
+function freeze(){
+  cancelAnimationFrame(raf);
+  if(clock){
+    clock.sample+=clamp((performance.now()-clock.stamp)*clock.rate/1000,0,clock.limit);
+    clock.limit=0;
+  }
+}
+async function tick(token){
+  const start=performance.now();
+  let wait=45;
+  try{
+    const r=await callApi('narrator_frame',sheet);
+    if(token!==run)return;
+    if(!acceptPosition(r)||r.retry)wait=8;
+    else if(!r.active||String(activeBook?.id)!==r.book){clear();wait=160}
+    else if(r.waiting||r.pending){clear();wait=r.pending?110:35}
+    else if(r.silence){
+      if(clock&&layout.segment===r.segment){
+        clock.silence=true;clock.limit=0;clock.sample=Infinity;render();
+      }else clear();
+      wait=60;
+    }else{
+      if(r.layout&&r.sheet!==sheet){sheet=r.sheet;layout=r.layout;drawn=null}
+      if(!layout||r.sheet!==sheet){clear();wait=8}
+      else{
+        const now=performance.now();
+        // Subtract alignment time from the round trip. A stalled bridge
+        // cannot advance the UI beyond the last scheduled output sample.
+        const transit=clamp((now-start-r.work_ms)/2,0,20);
+        // Avoid a small backwards twitch from variable bridge latency.
+        // Never carry this correction across a seek, a retime or a pause.
+        const limit=Math.min(r.ahead,r.rate*.105);
+        let stamp=now-transit;
+        if(clock?.sheet===r.sheet&&!clock.silence&&!r.paused&&limit){
+          const last=clock.sample+clamp((now-clock.stamp)*clock.rate/1000,0,clock.limit);
+          const correction=clamp((last-r.sample)*1000/r.rate,0,20);
+          stamp=Math.min(stamp,now-correction);
+        }
+        clock={...r,stamp,limit};
+        render();
+        if((!layout.cues.length||layout.unavailable)&&!warned){
+          warned=true;
+          toast(layout.unavailable?'No matching word positions for this passage.':'Word timing unavailable here. Highlighting resumes with the next timed passage.');
+        }
+        if(r.paused&&!r.ahead)wait=220;
+      }
+    }
+  }catch(error){
+    if(token!==run)return;
+    freeze();
+    if(!warned){warned=true;toast('Highlighting interrupted. Retrying…');console.warn(error)}
+    wait=300;
+  }
   if(token===run)timer=setTimeout(()=>tick(token),wait);
 }
-function start(){if(running||!enabled||!playing)return;running=true;narratorPage=null;seekSerial=null;tick(++run)}
-function stop(){running=false;run++;clearTimeout(timer);clear();seekSerial=null}
-
-document.addEventListener('heshmat:narrator',e=>{
-  playing=e.detail.state!=='stopped';
-  if(playing){
-    start();
-    const previous=seekSerial;
-    noteSeekSerial(e.detail.seek);
-    if(previous!==seekSerial&&previous!==null){
-      lastScrollByUser=-SCROLL_GRACE_MS;
-      narratorPage=null;
-    }
-  }else stop();
-});
-button.addEventListener('click',()=>{
-  enabled=!enabled;paintButton();
-  const value=enabled;
-  if(!value)stop();
-  saving=saving.then(async()=>{
-    try{await callApi('narrator_highlight',value);if(value&&enabled)start()}
-    catch(e){toast(e.message)}
-  });
-});
-for(const type of ['wheel','pointerdown','touchstart'])content.addEventListener(type,()=>{lastScrollByUser=performance.now()},{passive:true});
-async function load(){
-  try{const r=await callApi('narrator_highlight');if(r&&r.ok){enabled=!!r.enabled;paintButton();if(!enabled)stop();else start()}}catch(e){}
+function restart(start=true){
+  ++run;
+  clearTimeout(timer);
+  clear();
+  if(start&&enabled&&state!=='stopped')tick(run);
 }
-paintButton();
-window.addEventListener('pywebviewready',load);
-if(apiReady())load();
+document.addEventListener('heshmat:narrator',e=>{
+  const before=state, previous=seekSerial;
+  state=e.detail.state;
+  if(state==='stopped'){seekSerial=null;warned=false;restart(false);return}
+  noteSeekSerial(e.detail.seek);
+  if(previous!==seekSerial)lastManual=-Infinity;
+  if(enabled&&(before!==state||previous!==seekSerial)){
+    clearTimeout(timer);freeze();tick(++run);
+  }
+});
+paintSettings();
+if(apiReady())load();else window.addEventListener('pywebviewready',load,{once:true});
 })();

@@ -701,7 +701,7 @@ button.smartpause-trigger.is-on,.darkmode button.smartpause-trigger.is-on,.sepia
 }
 
 /* =========================================================================
-   HESHMAT - Narrator highlight (only the word being spoken)
+   HESHMAT - Narrator highlight
    ========================================================================= */
 
 /* Toggle in the reading transport: same circle as Smart Pause and Volume */
@@ -717,32 +717,73 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
   border-color:var(--green);background:var(--green2);color:var(--green);
 }
 
-/* Colours follow the app theme while the page keeps its own colours ... */
-.paper{--hl-fill:rgba(62,170,128,.27);--hl-line:rgba(24,92,75,.72)}
-.sepiaMode .paper{--hl-fill:rgba(207,146,48,.33);--hl-line:rgba(118,82,38,.72)}
-.darkmode .paper{--hl-fill:rgba(72,176,135,.32);--hl-line:rgba(38,118,90,.78)}
-/* ... and the page's colours when the reading theme is applied to the page. */
-.paper.pdf-theme-light{--hl-fill:rgba(62,170,128,.27);--hl-line:rgba(24,92,75,.72)}
-.paper.pdf-theme-sepia{--hl-fill:rgba(207,146,48,.36);--hl-line:rgba(118,82,38,.75)}
-.paper.pdf-theme-dark{--hl-fill:rgba(96,196,152,.30);--hl-line:rgba(139,209,173,.90)}
-
-/* PDF pages: a soft wash over the word. Multiply keeps dark print dark on a light
-   page; screen keeps light print light on a dark page. */
-.papercontent .pdf-page-wrap .narrator-hl{
-  position:absolute;z-index:1;pointer-events:none;border-radius:3px;
-  background:var(--hl-fill);box-shadow:inset 0 -2px 0 var(--hl-line);mix-blend-mode:multiply;
+/* Reading sidebar and the page share a palette, even when page tint is off. */
+.hl-tools,.hl-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--ink)}
+.hl-tools{font-size:12px;margin-bottom:12px}
+.hl-tools .readtools{margin:0;gap:5px}
+#speechMarks,.paper{
+  --trail:rgba(48,155,111,.17);--tip:rgba(38,162,112,.34);--rule:#20745b;
 }
-.paper.pdf-theme-dark .papercontent .pdf-page-wrap .narrator-hl{mix-blend-mode:screen}
-.papercontent .pdf-page-wrap .narrator-hl.glide{transition:left .09s ease-out,top .09s ease-out,width .09s ease-out,height .09s ease-out}
-@media (prefers-reduced-motion:reduce){.papercontent .pdf-page-wrap .narrator-hl.glide{transition:none}}
+.sepiaMode #speechMarks,.sepiaMode .paper,.paper.pdf-theme-sepia{
+  --trail:rgba(197,126,37,.19);--tip:rgba(196,120,21,.36);--rule:#915722;
+}
+.darkmode #speechMarks,.paper.pdf-theme-dark{
+  --trail:rgba(85,188,144,.18);--tip:rgba(90,208,157,.36);--rule:#8ad9b6;
+}
+#speechMarks{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:13px;color:var(--ink)}
+#speechMarks h3{margin:0;font:600 13px/1.35 "Segoe UI",sans-serif}
+#speechMarks button{cursor:pointer}
+#speechMarks button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.hl-example{border:1px solid var(--line);background:var(--paper);border-radius:8px;margin-top:12px;
+  padding:13px 0;text-align:center;font:15px/1.35 Georgia,serif;white-space:nowrap;letter-spacing:-.12px}
+.hl-example b{font-weight:400;position:relative}
+#speechMarks:not([data-format="line"]) .hl-example span,
+#speechMarks:not([data-format="line"]) .hl-example b{background:var(--trail);padding-block:2px}
+.hl-example span{border-radius:4px 0 0 4px;padding-left:2px}
+.hl-example b{border-radius:0 4px 4px 0;padding-right:2px}
+#speechMarks[data-style="silk"]:not([data-format="line"]) .hl-example b{
+  background:linear-gradient(90deg,var(--trail),var(--tip))}
+#speechMarks:not([data-format="box"]) .hl-example b:after{
+  content:"";position:absolute;inset:auto 0 -2px;height:2px;border-radius:4px;background:var(--rule)}
+#speechMarks[data-style="silk"] .hl-example b:after{
+  background:linear-gradient(to right,var(--rule) 61%,var(--tip) 61%)}
+.hl-label{font:600 10px/1.4 "Segoe UI",sans-serif;text-transform:uppercase;letter-spacing:1.15px;
+  color:color-mix(in srgb,var(--ink) 58%,var(--muted));margin:15px 0 6px}
+.hl-styles{display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:9px;background:var(--bg);gap:3px}
+#speechMarks [aria-pressed]{border:1px solid transparent;border-radius:7px;background:transparent;
+  color:var(--ink);font:500 12px/1.25 "Segoe UI",sans-serif;min-height:31px;padding:5px}
+#speechMarks [aria-pressed]:hover{background:var(--green2)}
+#speechMarks [aria-pressed="true"]{font-weight:600;color:var(--green);background:var(--green2);
+  border-color:color-mix(in srgb,var(--green) 28%,transparent)}
+#speechMarks .hl-styles [aria-pressed="true"]{background:var(--panel);box-shadow:0 1px 3px #2419040c}
+.hl-formats{display:grid;gap:2px}
+#speechMarks .hl-formats button{display:flex;align-items:center;width:100%;gap:9px;padding:6px 8px;white-space:nowrap}
+.hl-formats [aria-pressed="true"]:after{content:"";width:8px;height:4px;transform:rotate(-45deg);
+  border:solid currentColor;border-width:0 0 1.7px 1.7px;margin:0 1px 3px auto}
+.hl-formats i{font:14px/17px Georgia,serif;width:26px;border-radius:4px;color:var(--ink)}
+.hl-formats [data-hl-format]:not([data-hl-format="line"]) i{background:var(--trail)}
+.hl-formats [data-hl-format]:not([data-hl-format="box"]) i{text-decoration:underline 1.5px var(--rule);text-underline-offset:2px}
+#speechMarks.is-off .hl-example{opacity:.6}
+#speechMarks.is-off .hl-example>*{background:transparent!important}
+#speechMarks.is-off .hl-example b:after{display:none}
 
-/* EPUB / TXT / DOCX text */
-::highlight(heshmat-narrator){background-color:rgba(62,170,128,.30)}
-.sepiaMode ::highlight(heshmat-narrator){background-color:rgba(207,146,48,.36)}
-.darkmode ::highlight(heshmat-narrator){background-color:rgba(72,176,135,.32)}
-.paper.pdf-theme-dark ::highlight(heshmat-narrator){background-color:rgba(96,196,152,.36)}
-.paper.pdf-theme-sepia ::highlight(heshmat-narrator){background-color:rgba(207,146,48,.36)}
-
+/* Percentage positions scale with PDF zoom. Text ranges use the same overlay
+   after measuring their physical lines. No transition queues behind speech. */
+.papercontent [data-text-page]{position:relative}
+.hl-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;z-index:1;mix-blend-mode:multiply}
+.paper.pdf-theme-dark .hl-layer{mix-blend-mode:screen}
+.hl-layer .narrator-hl{position:absolute;display:block;pointer-events:none}
+.hl-layer .hl-read,.hl-layer .hl-focus{background:var(--trail);border-radius:4px}
+.hl-layer .hl-joined{border-radius:4px 0 0 4px}
+.hl-layer .hl-joined.hl-rtl{border-radius:0 4px 4px 0}
+.hl-layer .hl-focus.hl-joined{border-radius:0 4px 4px 0}
+.hl-layer .hl-focus.hl-joined.hl-rtl{border-radius:4px 0 0 4px}
+.hl-layer[data-style="silk"] .hl-focus{background:linear-gradient(90deg,var(--trail),var(--tip))}
+.hl-layer[data-style="silk"] .hl-focus.hl-rtl{background:linear-gradient(270deg,var(--trail),var(--tip))}
+.hl-layer .hl-rule,.hl-layer .hl-track{height:2px;border-radius:2px;background:var(--rule);transform-origin:left center}
+.hl-layer .hl-rule.hl-rtl{transform-origin:right center}
+.hl-layer .hl-track{opacity:.26}
+.hl-layer[data-style="soft"] .hl-rule{height:2.5px}
 
 /* Heshmat voice and engine settings */
 .voice-setting-row{display:grid;grid-template-columns:145px minmax(0,1fr);align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:11px}

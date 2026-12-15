@@ -21,6 +21,9 @@ import re
 import time
 import queue
 import bisect
+from collections import deque
+from itertools import islice
+import math
 import threading
 
 import numpy as np
@@ -310,7 +313,13 @@ def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RAT
     marks, cursor = [], 0
     lowered = piece.lower()
     for mark in words or ():
-        seconds, duration, word = mark[:3]
+        try:
+            seconds, duration, word = mark[:3]
+            seconds, duration = float(seconds), float(duration)
+            if not math.isfinite(seconds + duration) or duration <= 0:
+                continue
+        except (ValueError, TypeError, OverflowError):
+            continue
         word = str(word or "").strip()
         if not word:
             continue
@@ -326,10 +335,14 @@ def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RAT
         if found < 0 or (len(mark) != 4 and found - cursor > 80):
             continue
         cursor = found + len(word)
-        first = int(round(float(seconds) * rate)) - trimmed_start
-        last = int(round((float(seconds) + float(duration)) * rate)) - trimmed_start
+        if seconds > (length + trimmed_start) / rate or seconds + duration <= trimmed_start / rate:
+            continue
+        first = int(round(max(0., seconds) * rate)) - trimmed_start
+        last = int(round(min(seconds + duration, (length + trimmed_start) / rate) * rate)) - trimmed_start
         first = max(0, min(length, first))
-        marks.append([first, max(first, min(length, last)), piece_start + found, piece_start + cursor])
+        if last <= first or first >= length or (marks and first < marks[-1][0]):
+            continue
+        marks.append([first, min(length, last), piece_start + found, piece_start + cursor])
     return marks
 
 
@@ -430,7 +443,11 @@ class PCMQueue:
         # behind (seconds between a callback and its audio being heard; set by LivePlayer).
         self.consumed = 0
         self.output_delay = 0.0
-        self._last_take = None
+        # Only callback spans still waiting to reach the output device.
+        # Each span is (DAC start on monotonic clock, first PCM index, count).
+        self._scheduled = deque()
+        self._seek_floor = None
+        self._drain_until = 0.
         self._heard_floor = 0
         self._retarget_lock = threading.Lock()
 
@@ -466,21 +483,52 @@ class PCMQueue:
         chunk = self.current_chunk()
         return None if chunk is None else chunk.para
 
-    def heard(self):
-        """``(chunk, sample)`` that is coming out of the speakers now, or ``None`` before
-        anything has played. It follows the samples the sound card has really taken, minus
-        the card's own output delay, so pausing or running dry freezes it."""
+    def _retire_output(self, now):
+        while self._scheduled:
+            start, _, size = self._scheduled[0]
+            if now < start + size / self.rate:
+                break
+            self._scheduled.popleft()
+
+    def _output_cursor(self, now):
+        """Return audible PCM count and how far the current callback can advance.
+        A paused or starved callback sends zeros. Those gaps must never count as
+        narration, even when several older blocks are still inside the driver.
+        Caller holds lock. No page lookup or synthesis runs under this lock.
+        """
+        spans = self._scheduled
+        self._retire_output(now)
+        if not spans:
+            return self.consumed, 0
+        stamp, base, size = spans[0]
+        if now < stamp:
+            return base, 0
+        offset = min(size, int((now - stamp) * self.rate))
+        # Permit smooth interpolation through adjacent output blocks only.
+        limit = base + size
+        until = stamp + size / self.rate
+        for start, first, count in islice(spans, 1, None):
+            if abs(start - until) > .002 or first != limit:
+                break
+            limit += count
+            until = start + count / self.rate
+        return base + offset, limit - base - offset
+
+    def playback_snapshot(self, require_output=False):
+        """Audible chunk, sample, safely projectable frames and its timing revision."""
         with self.lock:
-            if not self.chunks or not self.consumed:
+            if not self.chunks or (not self.consumed and self._seek_floor is None):
                 return None
-            lag = 0
-            if self.output_delay > 0 and self._last_take:
-                stamp, frames = self._last_take
-                ahead = self.output_delay + frames / self.rate
-                lag = int(max(0.0, min(ahead, ahead - (time.monotonic() - stamp))) * self.rate)
-            heard = max(self._heard_floor, self.consumed - lag)
-            self._heard_floor = heard
-            back = self.consumed - heard
+            now = time.monotonic()
+            heard, ahead = self._output_cursor(now)
+            # During device pre-roll, withhold the first word. After an active
+            # seek the driver can still be draining pre-jump audio. A paused
+            # seek, however, should show the destination immediately.
+            if require_output and not (self.paused and self._seek_floor is not None):
+                if not heard or (self._seek_floor == heard and (self._scheduled or now < self._drain_until)):
+                    return None
+            self._heard_floor = max(self._heard_floor, heard)
+            back = self.consumed - self._heard_floor
             idx = min(self.idx, len(self.chunks))
             pos = self.pos if idx < len(self.chunks) else 0
             while back > pos and idx > 0:
@@ -491,10 +539,26 @@ class PCMQueue:
             if idx >= len(self.chunks):
                 idx = len(self.chunks) - 1
                 pos = len(self.chunks[idx].samples)
-            return self.chunks[idx], pos
+            chunk = self.chunks[idx]
+            return chunk, pos, min(ahead, len(chunk.samples) - pos), chunk.marks
+
+    def heard(self):
+        snapshot = self.playback_snapshot()
+        return snapshot[:2] if snapshot else None
+
+    def output_finished(self):
+        with self.lock:
+            return self.finished and self._output_cursor(time.monotonic())[0] >= self.consumed
+
+    def _after_seek(self):
+        self._heard_floor = self.consumed
+        self._drain_until = max((t + n / self.rate for t, _, n in self._scheduled),
+                                default=self._drain_until)
+        self._scheduled.clear()
+        self._seek_floor = self.consumed
 
     # ----- sound card side
-    def read_into(self, out):
+    def read_into(self, out, dac_start=None):
         """Fill a caller-owned float32 buffer (used by the real-time sound callback).
 
         Reusing sounddevice's output buffer avoids allocating and copying a fresh
@@ -537,8 +601,12 @@ class PCMQueue:
                     self.idx += 1
                     self.pos = 0
             if filled:
+                if dac_start is not None or self.output_delay > 0:
+                    now = time.monotonic()
+                    self._retire_output(now)
+                    stamp = dac_start if dac_start is not None else now + self.output_delay
+                    self._scheduled.append((stamp, self.consumed, filled))
                 self.consumed += filled
-                self._last_take = (time.monotonic(), filled)
             self._trim_history()
             volume = self.volume
         if volume != 1.0:
@@ -590,7 +658,7 @@ class PCMQueue:
                             self.pos = len(self.chunks[self.idx].samples)
                 self.finished = False if self.stop_after_para is None else self.finished
                 if moved:
-                    self._heard_floor = self.consumed
+                    self._after_seek()
                 return -moved / self.rate
             need = int(seconds * self.rate)
             while need > 0 and self.idx < len(self.chunks):
@@ -606,7 +674,7 @@ class PCMQueue:
                     self.pos = 0
             if moved:
                 # A pre-jump output delay must not point into the previous chunk.
-                self._heard_floor = self.consumed
+                self._after_seek()
             return moved / self.rate
 
     def retarget(self, new_speed):
@@ -640,7 +708,7 @@ class PCMQueue:
                         ch.samples = new
                         ch.marks = _scale_marks(ch.base_marks if from_original else ch.marks, factor)
                     else:
-                        if not here:
+                        if not here or self.pos < start:
                             continue
                         skip = int((self.pos - start) / factor)
                         ch.samples = np.concatenate([old[:self.pos], new[skip:]])
@@ -667,6 +735,7 @@ class LivePlayer:
             return False
 
     def _callback(self, outdata, frames, time_info, status):
+        started = time.monotonic()
         try:
             delay = time_info.outputBufferDacTime - time_info.currentTime
         except Exception:
@@ -678,7 +747,7 @@ class LivePlayer:
         except Exception:
             pass
         try:
-            self.queue.read_into(outdata[:, 0])
+            self.queue.read_into(outdata[:, 0], started + self.queue.output_delay)
         except Exception:
             outdata.fill(0)
 
@@ -770,7 +839,7 @@ class Narration:
         """The word being heard: ``(paragraph, char_start, char_end)`` inside
         ``normalize_text(paragraph)``. ``None`` in silences and before the first word;
         ``(paragraph, None, None)`` if the voice reported no word timing for this audio."""
-        if self.queue.finished:
+        if self.queue.output_finished():
             return None
         heard = self.queue.heard()
         if heard is None:
@@ -800,7 +869,7 @@ class Narration:
         return None if chunk is None else (chunk.para, chunk.start, chunk.length)
 
     def finished(self):
-        return self.queue.finished
+        return self.queue.output_finished()
 
     @property
     def waiting_for_input(self):
@@ -849,7 +918,8 @@ class Narration:
     # ----- controls
     def set_paused(self, paused):
         """Pause playback and ask the producer not to synthesize more audio."""
-        self.queue.paused = bool(paused)
+        with self.queue.lock:
+            self.queue.paused = bool(paused)
 
     def set_volume(self, volume):
         self.queue.volume = max(0.0, min(1.0, float(volume)))

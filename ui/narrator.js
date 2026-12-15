@@ -23,11 +23,18 @@ function show(r){
   if(active)timer=setTimeout(poll,500);
   document.dispatchEvent(new CustomEvent('heshmat:narrator',{detail:{state,seek:r.seek}}));
 }
-async function poll(){if(busy)return;try{const r=await callApi('narrator_status');if(!busy)show(r)}catch(e){toast(e.message)}}
+// An old status response cannot restart a stopped highlight or undo a seek.
+let request=0;
+async function poll(){
+  if(busy)return;
+  const token=++request;
+  try{const r=await callApi('narrator_status');if(token===request)show(r)}
+  catch(e){if(token===request){toast(e.message);if(state!=='stopped')timer=setTimeout(poll,500)}}
+}
 async function act(name,...args){
-  if(busy)return null;busy=true;clearTimeout(timer);play.disabled=true;
+  if(busy)return null;request++;busy=true;clearTimeout(timer);play.disabled=true;
   try{const r=await callApi(name,...args);if(r&&r.state)show(r);else{show({state:'stopped'});if(r&&r.error)toast(r.error)}return r}
-  catch(e){toast(e.message);return null}
+  catch(e){toast(e.message);if(state!=='stopped')timer=setTimeout(poll,500);return null}
   finally{busy=false;play.disabled=false}
 }
 play.onclick=()=>{

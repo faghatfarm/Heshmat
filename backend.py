@@ -477,11 +477,17 @@ class HeshmatBackend:
             return {"theme": "light"}
 
     def save_setting(self, key: str, value: Any) -> dict[str, Any]:
-        if key not in {"theme", "pdf_theme_mode", "narrator_highlight", "voice_key", "kokoro_method", "kokoro_model", "kokoro_cpu_power", "page_theme"}:
+        if key == "highlight_appearance":
+            if (not isinstance(value, dict) or value.get("style") not in ("soft", "silk")
+                    or value.get("format") not in ("box", "line", "both")):
+                return {"ok": False, "error": "Unsupported highlight appearance."}
+            value = {"style": value["style"], "format": value["format"]}
+        elif key not in {"theme", "pdf_theme_mode", "narrator_highlight", "voice_key", "kokoro_method", "kokoro_model", "kokoro_cpu_power", "page_theme"}:
             return {"ok": False, "error": "Unsupported setting."}
-        settings = self.get_settings()
-        settings[key] = value
-        atomic_json_write(self.settings_file, settings)
+        with self._lock:
+            settings = self.get_settings()
+            settings[key] = value
+            atomic_json_write(self.settings_file, settings)
         return {"ok": True}
 
     def close_book(self) -> None:

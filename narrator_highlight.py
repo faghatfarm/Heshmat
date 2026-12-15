@@ -16,6 +16,7 @@ word that cannot be found is left unmarked rather than guessed.
 """
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import re
@@ -169,7 +170,7 @@ def merge_rects(rects):
         for other in merged:
             height = min(other[3] - other[1], rect[3] - rect[1])
             same_line = min(other[3], rect[3]) - max(other[1], rect[1]) > 0.5 * height
-            if same_line and rect[0] - other[2] < 1.5 * height and other[0] - rect[2] < 1.5 * height:
+            if same_line and max(rect[0] - other[2], other[0] - rect[2]) <= min(.012, .6 * height):
                 other[0], other[1] = min(other[0], rect[0]), min(other[1], rect[1])
                 other[2], other[3] = max(other[2], rect[2]), max(other[3], rect[3])
                 break
@@ -443,6 +444,7 @@ class PdfWords:
 class _Segment:
     def __init__(self, text, page, first_page, carry):
         text = normalize_text(text)
+        self.text = text
         self.spans = [m.span() for m in re.finditer(r"\S+", text)]
         self.tokens = [normalize_word(text[a:b]) for a, b in self.spans]
         self.page = int(page)
@@ -517,6 +519,42 @@ class HighlightTracker:
             del self._matched[number]
         return self._matched[index]
 
+    def timed_layout(self, index, previous, marks):
+        """One immutable map per audio chunk, with a timed paragraph prefix.
+        Use unexpanded ink boxes. Only the renderer knows which spaces connect
+        two already spoken words. A gap in engine timing stays unmarked.
+        """
+        with self._lock:
+            segment = self._segments.get(index)
+            if segment is None:
+                return None
+            matched = self._match(index)
+            if matched is None:
+                return None  # OCR geometry is still pending. Never cache this.
+            ends = [b for a, b in segment.spans]
+
+            def locate(mark):
+                first, last, start, end = mark
+                page = segment.first_page if start < segment.carry_chars else segment.page
+                boxes = []
+                for n in range(bisect.bisect_right(ends, start), len(matched)):
+                    if segment.spans[n][0] >= end:
+                        break
+                    for number, _, box, _ in matched[n]:
+                        if not boxes:
+                            page = number
+                        if number == page and (not boxes or boxes[-1] != box):
+                            boxes.append(box)
+                direction = next((d for d in map(unicodedata.bidirectional, segment.text[start:end])
+                                  if d in ("L", "R", "AL")), "L")
+                return [first, last, page, direction != "L", boxes]
+
+            prefix = [locate(m) for group in previous for m in group]
+            cues = [locate(m) for m in marks]
+            return {"kind": self.kind, "segment": index, "page": segment.page,
+                    "prefix": prefix, "cues": cues,
+                    "unavailable": bool(cues and not any(row[4] for row in cues))}
+
     def locate(self, index, start, end):
         """Where characters ``start:end`` of segment ``index`` are:
         ``{"page", "kind", "rects" | "ranges"}`` (empty if the word is not on the page)."""
@@ -551,7 +589,7 @@ class HighlightTracker:
                         continue
                     cell = self.words.cell_box(payload[0], payload[1]) if hasattr(self.words, "cell_box") else None
                     cells.append(tuple(cell or payload[2]))
-                result["rects"] = [list(rect) for rect in dict.fromkeys(cells)] if cells else merge_rects(boxes)
+                result["rects"] = merge_rects(cells or boxes)
             else:
                 result["ranges"] = [list(box) for box in sorted(set(boxes))]
             return result

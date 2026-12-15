@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import io
+import itertools
 import math
 import re
 import threading
@@ -125,6 +126,8 @@ class NarratorService:
         # Incremented on every successful seek. The UI uses it to drop stale
         # highlights (and ignores position polls that were started before the jump).
         self._seek_serial = 0
+        self._sheet_ids = itertools.count(1)
+        self._sheet = None
         self._carry_page, self._segment_carry = 0, ("", 0)
         try:
             self.highlight_enabled = bool(backend.get_settings().get("narrator_highlight", True))
@@ -359,7 +362,7 @@ class NarratorService:
         """Where the word being heard is. Polled by the UI several times a second, so it
         does not take the service lock (the feed thread may be busy reading the next page)."""
         session, tracker = self._session, self._highlight
-        if session is None or tracker is None or session.stop_event.is_set() or session.queue.finished:
+        if session is None or tracker is None or session.stop_event.is_set() or session.queue.output_finished():
             return {"ok": True, "active": False, "enabled": self.highlight_enabled,
                     "seek": self._seek_serial}
         result = {"ok": True, "active": True, "enabled": self.highlight_enabled,
@@ -431,11 +434,60 @@ class NarratorService:
             traceback.print_exc()
         return result
 
+    def highlight_frame(self, known_sheet=None):
+        """Send geometry once, then inexpensive absolute output-clock samples.
+        Re-sample AFTER page alignment. If the device crossed a chunk, or a
+        seek or speed edit won the race, discard that layout and retry.
+        """
+        started = time.monotonic()
+        session, tracker, serial = self._session, self._highlight, self._seek_serial
+        if (not self.highlight_enabled or not session or not tracker
+                or session.stop_event.is_set() or session.queue.output_finished()):
+            return {"active": False, "seek": serial}
+        q = session.queue
+        result = {"active": True, "book": str(self._book_id), "seek": serial,
+                  "paused": bool(q.paused)}
+        with q.lock:
+            snapshot = q.playback_snapshot(require_output=True)
+            if not snapshot:
+                return dict(result, waiting=True)
+            chunk, _, _, marks = snapshot
+            if chunk.is_silence:
+                return dict(result, silence=True, segment=chunk.para)
+            cached = self._sheet
+            if cached is None or cached[0] is not marks:
+                # Chunks replace their mark list on retiming. Keep references
+                # only while building this sheet, never copy PCM into the UI.
+                i = q.chunks.index(chunk)
+                j = i
+                while j and q.chunks[j-1].para == chunk.para:
+                    j -= 1
+                previous = [c.marks for c in q.chunks[j:i] if c.marks]
+                cached = None
+
+        if cached is None:
+            layout = tracker.timed_layout(chunk.para, previous, marks)
+            if layout is None:
+                return dict(result, pending=True)
+            cached = marks, next(self._sheet_ids), layout
+        with q.lock:
+            latest = q.playback_snapshot(require_output=True)
+            if (session is not self._session or tracker is not self._highlight
+                    or serial != self._seek_serial or not latest or latest[3] is not marks):
+                return dict(result, retry=True)
+            _, sample, ahead, _ = latest
+            self._sheet = cached
+            result.update(sheet=cached[1], sample=sample, rate=q.rate, ahead=ahead,
+                          paused=bool(q.paused), work_ms=(time.monotonic() - started) * 1000)
+        if known_sheet != cached[1]:
+            result["layout"] = cached[2]
+        return result
+
     def set_highlight(self, enabled=None):
         """Read (``None``) or change the Highlight switch. Playback is not touched."""
         if enabled is not None:
+            self.backend.save_setting("narrator_highlight", bool(enabled))
             self.highlight_enabled = bool(enabled)
-            self.backend.save_setting("narrator_highlight", self.highlight_enabled)
         return {"ok": True, "enabled": self.highlight_enabled}
 
     def toggle_pause(self):
@@ -463,9 +515,10 @@ class NarratorService:
             if session is None:
                 return {"ok": False, "state": "stopped",
                         "error": "Start playback before using the 7-second seek buttons."}
-            moved = float(session.seek(seconds))
-            if abs(moved) > 1e-6:
-                self._seek_serial += 1
+            with session.queue.lock:
+                moved = float(session.seek(seconds))
+                if abs(moved) > 1e-6:
+                    self._seek_serial += 1
             result = self.status()
             result.update({"moved": round(moved, 2), "requested": seconds,
                            "seek": self._seek_serial})
@@ -475,6 +528,7 @@ class NarratorService:
         with self._lock:
             session, self._session = self._session, None
             self._highlight = None
+            self._sheet = None
             self._error = ""
             self._preview = False
             self._note = ""
@@ -632,6 +686,7 @@ class NarratorApiMixin:
     def narrator_stop(self): return self._narrator.stop()
     def narrator_set(self, name, value): return self._narrator.set_option(name, value)
     def narrator_status(self): return self._narrator.status()
+    def narrator_frame(self, known_sheet=None): return self._narrator.highlight_frame(known_sheet)
     def narrator_position(self): return self._narrator.position()
     def narrator_highlight(self, enabled=None): return self._narrator.set_highlight(enabled)
     def narrator_voice_settings(self): return self._narrator.voice_settings()
