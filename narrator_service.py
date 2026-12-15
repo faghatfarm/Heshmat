@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import io
+import math
 import re
 import threading
 import time
@@ -121,6 +122,9 @@ class NarratorService:
         self._last_ocr_tick = 0.0
         # Highlight of the word being spoken (narrator_highlight.py). It only reads.
         self._highlight = None
+        # Incremented on every successful seek. The UI uses it to drop stale
+        # highlights (and ignores position polls that were started before the jump).
+        self._seek_serial = 0
         self._carry_page, self._segment_carry = 0, ("", 0)
         try:
             self.highlight_enabled = bool(backend.get_settings().get("narrator_highlight", True))
@@ -356,9 +360,11 @@ class NarratorService:
         does not take the service lock (the feed thread may be busy reading the next page)."""
         session, tracker = self._session, self._highlight
         if session is None or tracker is None or session.stop_event.is_set() or session.queue.finished:
-            return {"ok": True, "active": False, "enabled": self.highlight_enabled}
+            return {"ok": True, "active": False, "enabled": self.highlight_enabled,
+                    "seek": self._seek_serial}
         result = {"ok": True, "active": True, "enabled": self.highlight_enabled,
-                  "book": str(self._book_id), "paused": bool(session.queue.paused)}
+                  "book": str(self._book_id), "paused": bool(session.queue.paused),
+                  "seek": self._seek_serial}
         if not self.highlight_enabled:
             return result
         try:
@@ -437,6 +443,33 @@ class NarratorService:
             if self._session:
                 self._session.set_paused(not self._session.queue.paused)
             return self.status()
+
+    def seek(self, seconds):
+        """Move the active narration by ``seconds`` (negative goes back).
+
+        Like Heshbil's 7-second buttons, this moves inside the audio that is
+        already prepared (or still kept in history) and reports how far it
+        actually moved. The highlight serial changes so the UI discards
+        highlights from before the jump and follows the new play position.
+        """
+        try:
+            seconds = float(seconds)
+            if not math.isfinite(seconds):
+                raise ValueError
+        except (TypeError, ValueError):
+            return {"ok": False, "state": "stopped", "error": "Invalid seek amount."}
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"ok": False, "state": "stopped",
+                        "error": "Start playback before using the 7-second seek buttons."}
+            moved = float(session.seek(seconds))
+            if abs(moved) > 1e-6:
+                self._seek_serial += 1
+            result = self.status()
+            result.update({"moved": round(moved, 2), "requested": seconds,
+                           "seek": self._seek_serial})
+            return result
 
     def stop(self):
         with self._lock:
@@ -595,6 +628,7 @@ class NarratorApiMixin:
 
     def narrator_play(self, page): return self._narrator.play(page)
     def narrator_toggle_pause(self): return self._narrator.toggle_pause()
+    def narrator_seek(self, seconds): return self._narrator.seek(seconds)
     def narrator_stop(self): return self._narrator.stop()
     def narrator_set(self, name, value): return self._narrator.set_option(name, value)
     def narrator_status(self): return self._narrator.status()

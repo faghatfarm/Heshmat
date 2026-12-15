@@ -8,7 +8,7 @@ const NAME='heshmat-narrator',POLL_MS=40,SCROLL_GRACE_MS=4000;
 let enabled=true,playing=false,running=false,run=0,timer=null,saving=Promise.resolve();
 let narratorPage=null,currentWordKey='',paragraphKey='';
 let permanentBoxes=[],activeBoxes=[],completedTextRanges=[],activeTextRanges=[];
-let lastScrollByUser=-SCROLL_GRACE_MS;
+let lastScrollByUser=-SCROLL_GRACE_MS,seekSerial=null;
 const warned=new Set();
 
 function paintButton(){
@@ -42,6 +42,24 @@ function commitCurrentWord(nextTextStart=null){
   activeTextRanges=[];
 }
 function warnOnce(key,message){if(!warned.has(key)){warned.add(key);toast(message)}}
+function noteSeekSerial(value){
+  if(value===undefined||value===null)return;
+  const serial=Number(value);
+  if(!Number.isFinite(serial))return;
+  if(seekSerial===null||serial>seekSerial){seekSerial=serial;clear();}
+}
+function acceptPosition(r){
+  // A seek starts a new highlight run: discard completed words from before the
+  // jump, and ignore a poll that was already in flight when the seek happened.
+  if(r&&r.seek!==undefined&&r.seek!==null){
+    const serial=Number(r.seek);
+    if(Number.isFinite(serial)){
+      if(seekSerial!==null&&serial<seekSerial)return false;
+      noteSeekSerial(serial);
+    }
+  }
+  return true;
+}
 function clamp(value,min,max){return Math.max(min,Math.min(max,value))}
 function charStep(progress,count){
   const n=Math.max(1,Number(count)||1);
@@ -163,6 +181,7 @@ async function followPage(page){
 }
 
 async function show(r,token){
+  if(!acceptPosition(r))return;
   if(!activeBook||String(activeBook.id)!==r.book){clear();return}
   // A pause/silence between words does not erase any already-read text.
   if(r.page===undefined||r.page===null)return;
@@ -193,17 +212,18 @@ async function tick(token){
   try{
     const r=await callApi('narrator_position');
     if(token!==run)return;
-    if(!r.active){clear();wait=300}
+    if(!acceptPosition(r))wait=POLL_MS;
+    else if(!r.active){clear();wait=300}
     else{await show(r,token);if(r.paused)wait=120}
   }catch(e){wait=1000}
   if(token===run)timer=setTimeout(()=>tick(token),wait);
 }
-function start(){if(running||!enabled||!playing)return;running=true;narratorPage=null;tick(++run)}
-function stop(){running=false;run++;clearTimeout(timer);clear()}
+function start(){if(running||!enabled||!playing)return;running=true;narratorPage=null;seekSerial=null;tick(++run)}
+function stop(){running=false;run++;clearTimeout(timer);clear();seekSerial=null}
 
 document.addEventListener('heshmat:narrator',e=>{
   playing=e.detail.state!=='stopped';
-  if(playing)start();else stop();
+  if(playing){start();noteSeekSerial(e.detail.seek)}else stop();
 });
 button.addEventListener('click',()=>{
   enabled=!enabled;paintButton();

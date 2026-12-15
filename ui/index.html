@@ -54,11 +54,33 @@
         <div class="narrator-transport" aria-label="Narrator controls">
           <span class="tag" id="narratorState">Ready</span>
 
+          <button type="button" class="seek-control" id="narratorBack"
+                  title="Back 7 seconds" aria-label="Back 7 seconds" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <!-- Sweep icon: 1) open top arc  2) arc arrowhead  3-4) double chevrons -->
+              <path d="M20.73 9.82A9 9 0 0 0 3.44 9.22"></path>
+              <path d="M5.89 7.16L3.44 9.22L2.67 6.11"></path>
+              <path d="M11.16 11.83L7.5 15L11.16 18.17"></path>
+              <path d="M16.5 11.83L12.84 15L16.5 18.17"></path>
+            </svg>
+          </button>
+
           <button type="button" class="play" id="narratorPlay"
                   title="Play from the current page" aria-label="Play">▶</button>
 
           <button type="button" class="stop-control" id="narratorStop"
                   title="Stop narration" aria-label="Stop" disabled>■</button>
+
+          <button type="button" class="seek-control" id="narratorForward"
+                  title="Forward 7 seconds" aria-label="Forward 7 seconds" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <!-- Sweep icon mirrored: 1) open top arc  2) arc arrowhead  3-4) double chevrons -->
+              <path d="M3.27 9.82A9 9 0 0 1 20.56 9.22"></path>
+              <path d="M21.33 6.11L20.56 9.22L18.11 7.16"></path>
+              <path d="M12.84 11.83L16.5 15L12.84 18.17"></path>
+              <path d="M7.5 11.83L11.16 15L7.5 18.17"></path>
+            </svg>
+          </button>
 
           <button type="button" class="smartpause-trigger is-on" id="smartPauseQuick"
                   aria-pressed="true" title="Smart Pause: on" aria-label="Smart Pause">

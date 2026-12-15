@@ -772,3 +772,24 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 @keyframes ocr-sweep{from{transform:translateY(-5px)}to{transform:translateY(5px)}}
 @media (prefers-reduced-motion:reduce){.toolicon.is-busy .ocr-scan{animation:none}}
 #readOcrConfirm[hidden]{display:none}
+
+/* =========================================================================
+   HESHMAT - 7-second seek buttons (icon only, beside Play and Stop)
+   ========================================================================= */
+.seek-control{
+  width:34px;height:34px;padding:0;border:1px solid var(--line);border-radius:50%;
+  background:var(--panel);color:var(--green);display:grid;place-items:center;cursor:pointer;flex-shrink:0;
+  transition:border-color .14s ease,background-color .14s ease,opacity .14s ease,transform .08s ease;
+}
+.seek-control svg{
+  width:19px;height:19px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+button.seek-control:hover:not(:disabled){border-color:var(--green);background:var(--green2)}
+button.seek-control:active:not(:disabled){transform:scale(.94)}
+button.seek-control:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+button.seek-control:disabled{opacity:.4;cursor:default}
+.darkmode button.seek-control:not(:disabled),.sepiaMode button.seek-control:not(:disabled){color:var(--green);background:var(--panel)}
+.darkmode button.seek-control:hover:not(:disabled),.sepiaMode button.seek-control:hover:not(:disabled){background:var(--green2);border-color:var(--green)}
+.darkmode button.seek-control:disabled,.sepiaMode button.seek-control:disabled{color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.seek-control{transition:none}button.seek-control:active:not(:disabled){transform:none}}

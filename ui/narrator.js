@@ -1,6 +1,7 @@
 (()=>{
 let state='stopped',timer=null,busy=false,shownWarning='',voiceTimer=null;
 const play=$('narratorPlay'),stopBtn=$('narratorStop');
+const backBtn=$('narratorBack'),forwardBtn=$('narratorForward');
 const labels={stopped:'Ready',buffering:'Preparing audio…',playing:'Playing',paused:'Paused'};
 function show(r){
   state=r.state||'stopped';
@@ -10,6 +11,8 @@ function show(r){
   play.title=running?'Pause':state==='paused'?'Resume':'Play from the current page';
   play.setAttribute('aria-label',play.title);
   stopBtn.disabled=!active;
+  backBtn.disabled=!active;
+  forwardBtn.disabled=!active;
   $('narratorState').textContent=labels[state];
   $('narratorInfo').textContent=!active?'Play starts from the page open in Reading.':r.preview?'Voice preview':(r.warning||r.note||`Page ${r.page+1} of ${r.page_count}`);
   $('narratorProgress').style.width=active&&!r.preview?((r.page+1)/r.page_count*100)+'%':'0%';
@@ -18,13 +21,13 @@ function show(r){
   if(r.error)toast(r.error);
   clearTimeout(timer);
   if(active)timer=setTimeout(poll,500);
-  document.dispatchEvent(new CustomEvent('heshmat:narrator',{detail:{state}}));
+  document.dispatchEvent(new CustomEvent('heshmat:narrator',{detail:{state,seek:r.seek}}));
 }
 async function poll(){if(busy)return;try{const r=await callApi('narrator_status');if(!busy)show(r)}catch(e){toast(e.message)}}
 async function act(name,...args){
-  if(busy)return;busy=true;clearTimeout(timer);play.disabled=true;
-  try{const r=await callApi(name,...args);if(r.state)show(r);else{show({state:'stopped'});toast(r.error)}}
-  catch(e){toast(e.message)}
+  if(busy)return null;busy=true;clearTimeout(timer);play.disabled=true;
+  try{const r=await callApi(name,...args);if(r&&r.state)show(r);else{show({state:'stopped'});if(r&&r.error)toast(r.error)}return r}
+  catch(e){toast(e.message);return null}
   finally{busy=false;play.disabled=false}
 }
 play.onclick=()=>{
@@ -33,6 +36,21 @@ play.onclick=()=>{
   else{$('narratorState').textContent=labels.buffering;act('narrator_play',currentPage)}
 };
 stopBtn.onclick=()=>act('narrator_stop');
+async function seekBy(seconds){
+  if(state==='stopped'){toast('Start playback before using the 7-second seek buttons.');return}
+  const r=await act('narrator_seek',seconds);
+  if(!r||!r.state||r.state==='stopped')return;
+  const moved=Number(r.moved);
+  if(!Number.isFinite(moved))return;
+  if(Math.abs(moved)<0.25)
+    toast(seconds<0?'Already at the beginning.':'Nothing more is prepared yet.');
+  else if(seconds>0&&moved<seconds-0.5)
+    toast(`Moved ${Math.round(moved)} s: that is the end of the audio prepared so far.`);
+  else if(seconds<0&&moved>-seconds+0.5)
+    toast(`Moved ${Math.abs(Math.round(moved))} s: that is the beginning of the audio still available.`);
+}
+backBtn.onclick=()=>seekBy(-7);
+forwardBtn.onclick=()=>seekBy(7);
 function option(id,out,name,format){
   const input=$(id);
   input.oninput=()=>{$(out).textContent=format(input.value/100)};
