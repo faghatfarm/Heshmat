@@ -42,7 +42,9 @@ VOICE_FILE = ("voices-v1.0.bin", 10_000_000)
 DOWNLOAD_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 DOWNLOAD_MB = {"kokoro-v1.0.onnx": 326, "kokoro-v1.0.int8.onnx": 92, "voices-v1.0.bin": 28}
 
-IMPORT_CHECK = "import kokoro_onnx, onnxruntime, numpy"
+IMPORT_CHECK = ("import kokoro_onnx, onnxruntime, numpy; "
+                "print('timed' if hasattr(kokoro_onnx.Kokoro, 'create_timed') else 'legacy')")
+_TIMED_PYTHONS = set()
 CHECK_TIMEOUT = 90      # a first import on Windows (antivirus scan) can be very slow
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _WORKING_PYTHONS: set[str] = set()
@@ -73,6 +75,8 @@ def _check_python(python):
     except OSError as exc:
         return str(exc)
     if result.returncode == 0:
+        if b"timed" in result.stdout.splitlines():
+            _TIMED_PYTHONS.add(key)
         _WORKING_PYTHONS.add(key)      # only successes are remembered
         return ""
     lines = result.stderr.decode("utf-8", "replace").strip().splitlines()
@@ -120,13 +124,20 @@ class KokoroEngine:
             return self.python, ""
         own = str(self.root / ".venv/Scripts/python.exe").casefold()
         reason = ""
+        legacy = None
         for path in _python_candidates(self.root, self.heshbil):
             error = _check_python(path)
             if not error:
+                if str(path) not in _TIMED_PYTHONS:
+                    legacy = legacy or path
+                    continue
                 self.python = path
                 return path, ""
             if not reason or str(path).casefold() == own:
                 reason = error
+        if legacy:
+            self.python = legacy
+            return legacy, ""
         return None, reason or "no Python interpreter was found"
 
     def status(self):
@@ -309,15 +320,16 @@ class KokoroEngine:
         samples = np.frombuffer(base64.b64decode(message["pcm"]), dtype="<i2").astype(np.float32) / 32768.0
         return samples, int(message.get("rate", 24000))
 
-    def synthesize(self, text, voice, speed, lang):
+    def synthesize(self, text, voice, speed, lang, *, timed=False):
         with self.lock:
             for message in list(self._request(text, voice, speed, lang, False)):
                 if message.get("skip"):
                     break
-                return self._audio(message)
+                audio = self._audio(message)
+                return (*audio, message.get("words", [])) if timed else audio
         raise RuntimeError("Kokoro returned no audio.")
 
-    def synthesize_stream(self, text, voice, speed, lang):
+    def synthesize_stream(self, text, voice, speed, lang, *, timed=False):
         with self.lock:
             replies = self._request(text, voice, speed, lang, True)
             try:
@@ -325,7 +337,7 @@ class KokoroEngine:
                     if message.get("chunk"):
                         samples, rate = self._audio(message)
                         if samples.size:
-                            yield samples, rate
+                            yield (samples, rate, message.get("words", []), message.get("part", "")) if timed else (samples, rate)
             finally:
                 replies.close()
 

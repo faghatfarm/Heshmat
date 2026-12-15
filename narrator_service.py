@@ -495,14 +495,14 @@ class NarratorService:
     def _synthesize(self, text, voice_id, speed):
         if str(voice_id).startswith("kokoro:"):
             _tag, voice, lang = str(voice_id).split(":", 2)
-            return self._kokoro.synthesize(text, voice, speed, lang)
+            return self._kokoro.synthesize(text, voice, speed, lang, timed=True)
         return self.synth(text, voice_id, speed)
 
     def _stream_synthesize(self, text, voice_id, speed):
         if not str(voice_id).startswith("kokoro:"):
             raise RuntimeError("Kokoro streaming was requested for a non-Kokoro voice.")
         _tag, voice, lang = str(voice_id).split(":", 2)
-        yield from self._kokoro.synthesize_stream(text, voice, speed, lang)
+        yield from self._kokoro.synthesize_stream(text, voice, speed, lang, timed=True)
 
     def _engine_failed(self, exc, voice_id):
         if str(voice_id).startswith("kokoro:"):

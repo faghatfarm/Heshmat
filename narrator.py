@@ -309,14 +309,21 @@ def word_marks(piece, words, piece_start, trimmed_start, length, rate=SAMPLE_RAT
     """
     marks, cursor = [], 0
     lowered = piece.lower()
-    for seconds, duration, word in words or ():
+    for mark in words or ():
+        seconds, duration, word = mark[:3]
         word = str(word or "").strip()
         if not word:
             continue
-        found = piece.find(word, cursor)
+        if len(mark) == 4:
+            # Partial Kokoro alignment: repeated words need explicit offsets.
+            found = mark[3]
+            if not isinstance(found, int) or found < cursor or not piece.startswith(word, found):
+                continue
+        else:
+            found = piece.find(word, cursor)
         if found < 0 and len(lowered) == len(piece):
             found = lowered.find(word.lower(), cursor)
-        if found < 0 or found - cursor > 80:
+        if found < 0 or (len(mark) != 4 and found - cursor > 80):
             continue
         cursor = found + len(word)
         first = int(round(float(seconds) * rate)) - trimmed_start
@@ -582,6 +589,8 @@ class PCMQueue:
                             self.idx -= 1
                             self.pos = len(self.chunks[self.idx].samples)
                 self.finished = False if self.stop_after_para is None else self.finished
+                if moved:
+                    self._heard_floor = self.consumed
                 return -moved / self.rate
             need = int(seconds * self.rate)
             while need > 0 and self.idx < len(self.chunks):
@@ -595,6 +604,9 @@ class PCMQueue:
                     moved += left
                     self.idx += 1
                     self.pos = 0
+            if moved:
+                # A pre-jump output delay must not point into the previous chunk.
+                self._heard_floor = self.consumed
             return moved / self.rate
 
     def retarget(self, new_speed):
@@ -981,7 +993,13 @@ class Narration:
         stream = None
         try:
             stream = self.stream_synth(piece, voice, speed)
-            for samples, rate in stream:
+            cursor = 0
+            for batch in stream:
+                samples, rate = batch[:2]
+                part = batch[3] if len(batch) > 3 else ""
+                offset = piece.find(part, cursor) if part else -1
+                if offset >= 0:
+                    cursor = offset + len(part)
                 if self.stop_event.is_set():
                     return
                 samples = resample_linear(samples, rate, SAMPLE_RATE)
@@ -990,7 +1008,13 @@ class Narration:
                 produced_seconds += len(samples) / SAMPLE_RATE
                 made_audio = True
                 self._pieces_made += 1
-                yield Chunk(samples, para_index, speed, piece, start, len(piece))
+                if offset < 0:
+                    yield Chunk(samples, para_index, speed, piece, start, len(piece))
+                    continue
+                chunk = Chunk(samples, para_index, speed, part, start + offset, len(part))
+                chunk.marks = word_marks(part, batch[2], chunk.start, 0, len(samples))
+                chunk.base_marks = list(chunk.marks)
+                yield chunk
         except Exception as exc:
             if exc.__class__.__name__ == "SpeechSkip":
                 return

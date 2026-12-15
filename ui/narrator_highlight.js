@@ -6,6 +6,7 @@
 const button=$('highlightToggle'),content=$('paperContent');
 const NAME='heshmat-narrator',POLL_MS=40,SCROLL_GRACE_MS=4000;
 let enabled=true,playing=false,running=false,run=0,timer=null,saving=Promise.resolve();
+let needsFollow=false;
 let narratorPage=null,currentWordKey='',paragraphKey='';
 let permanentBoxes=[],activeBoxes=[],completedTextRanges=[],activeTextRanges=[];
 let lastScrollByUser=-SCROLL_GRACE_MS,seekSerial=null;
@@ -21,7 +22,7 @@ function clear(){
   removeBoxes(permanentBoxes);removeBoxes(activeBoxes);
   permanentBoxes=[];activeBoxes=[];completedTextRanges=[];activeTextRanges=[];
   if(window.CSS&&CSS.highlights)CSS.highlights.delete(NAME);
-  currentWordKey='';paragraphKey='';
+  currentWordKey='';paragraphKey='';needsFollow=true;
 }
 function commitCurrentWord(nextTextStart=null){
   // The next word has started, so the current word is now fully read.
@@ -104,7 +105,7 @@ function updatePdf(r,progress){
 
   // Keep each physical fragment in its own overlay. Never draw a union between
   // distant positions, columns, or lines on the page.
-  if(activeBoxes.length!==parts.length){
+  if(activeBoxes.length!==parts.length||activeBoxes.some(item=>item.box.parentNode!==wrap)){
     removeBoxes(activeBoxes);activeBoxes=[];
     for(const part of parts){
       const box=document.createElement('div');
@@ -141,6 +142,7 @@ function updateText(r,progress){
   const holder=content.querySelector('[data-text-page]');
   const node=holder&&holder.firstChild;
   if(!node||Number(holder.dataset.textPage)!==r.page||!Array.isArray(r.ranges)||!r.ranges.length||!(window.CSS&&CSS.highlights))return null;
+  if(activeTextRanges.length&&activeTextRanges[0].node!==node){activeTextRanges=[];completedTextRanges=[]}
   if(!activeTextRanges.length){
     activeTextRanges=r.ranges.filter(([a,b])=>b>a&&b<=node.length).map(([a,b])=>({node,start:a,end:b}));
   }
@@ -177,6 +179,7 @@ async function followPage(page){
   if(page===currentPage){if(previousPage!==null)clear();return}
   clear();
   await goToPage(page+1);
+  if(currentPage!==page){narratorPage=null;return}
   content.scrollTop=0;content.scrollLeft=0;
 }
 
@@ -186,8 +189,12 @@ async function show(r,token){
   // A pause/silence between words does not erase any already-read text.
   if(r.page===undefined||r.page===null)return;
   await followPage(r.page);
-  if(token!==run)return;
-  if(r.untimed){clear();warnOnce('untimed','This voice did not report word timing, so there is nothing to highlight.');return}
+  if(token!==run||!acceptPosition(r)||r.page!==currentPage)return;
+  if(r.untimed){
+    if(String(r.segment)!==paragraphKey)clear();
+    warnOnce('untimed','Word timing unavailable for this passage. Highlighting resumes automatically.');
+    return;
+  }
 
   const paragraph=String(r.segment??String(r.key||'').split(':',1)[0]);
   if(!paragraph)return;
@@ -200,11 +207,11 @@ async function show(r,token){
   if(newWord){
     const nextTextStart=r.kind==='text'&&Array.isArray(r.ranges)&&r.ranges.length?Number(r.ranges[0][0]):null;
     commitCurrentWord(Number.isInteger(nextTextStart)?nextTextStart:null);
-    currentWordKey=r.key;
+    currentWordKey=r.key;needsFollow=true;
   }
   const progress=Number.isFinite(Number(r.progress))?clamp(Number(r.progress),0,1):1;
   const rect=r.kind==='text'?updateText(r,progress):updatePdf(r,progress);
-  if(newWord&&rect)keepInView(rect);
+  if(needsFollow&&rect){keepInView(rect);needsFollow=false}
 }
 
 async function tick(token){
@@ -223,7 +230,15 @@ function stop(){running=false;run++;clearTimeout(timer);clear();seekSerial=null}
 
 document.addEventListener('heshmat:narrator',e=>{
   playing=e.detail.state!=='stopped';
-  if(playing){start();noteSeekSerial(e.detail.seek)}else stop();
+  if(playing){
+    start();
+    const previous=seekSerial;
+    noteSeekSerial(e.detail.seek);
+    if(previous!==seekSerial&&previous!==null){
+      lastScrollByUser=-SCROLL_GRACE_MS;
+      narratorPage=null;
+    }
+  }else stop();
 });
 button.addEventListener('click',()=>{
   enabled=!enabled;paintButton();

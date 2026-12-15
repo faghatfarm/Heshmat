@@ -75,8 +75,8 @@ def serve(model, voices, threads, eco, protocol, result):
                 options.add_session_config_entry(key, "0")
             except Exception:
                 pass
-        session = ort.InferenceSession(model, sess_options=options, providers=["CPUExecutionProvider"])
-        engine = Kokoro.from_session(session, voices)
+        from kokoro_timing import load_engine, boundaries
+        session, engine = load_engine(ort, Kokoro, model, voices, options)
         engine.create("Hello.", voice="af_heart", speed=1.0, lang="en-us")
         send({"ready": True, "model": os.path.basename(model),
               "threads": session.get_session_options().intra_op_num_threads,
@@ -114,9 +114,17 @@ def serve(model, voices, threads, eco, protocol, result):
         return base64.b64encode((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()).decode("ascii")
 
     def create(text, request):
-        samples, rate = engine.create(text, voice=request["voice"], speed=float(request["speed"]),
-                                      lang=request["lang"])
-        return np.asarray(samples, dtype=np.float32).reshape(-1), int(rate)
+        kwargs = dict(voice=request["voice"], speed=float(request["speed"]), lang=request["lang"])
+        words = []
+        if getattr(engine, "has_timings", False) and hasattr(engine, "create_timed"):
+            samples, rate, phones = engine.create_timed(text, **kwargs)
+            try:
+                words = boundaries(text, phones, len(samples)/rate, engine.tokenizer, request["lang"])
+            except Exception:
+                traceback.print_exc()  # a mapping problem must not interrupt playback
+        else:
+            samples, rate = engine.create(text, **kwargs)
+        return np.asarray(samples, dtype=np.float32).reshape(-1), int(rate), words
 
     threading.stack_size(0)
     threading.Thread(target=read, daemon=True).start()
@@ -132,16 +140,16 @@ def serve(model, voices, threads, eco, protocol, result):
                 for number, part in enumerate(parts):
                     if is_cancelled(request_id):
                         break
-                    audio, rate = create(part, request)
+                    audio, rate, words = create(part, request)
                     if number + 1 < len(parts):
                         audio = np.concatenate([audio, np.zeros(int(rate * pause_after(part)), np.float32)])
                     if audio.size:
-                        send({"id": request_id, "chunk": True, "rate": rate, "pcm": pcm(audio)})
+                        send({"id": request_id, "chunk": True, "part": part, "rate": rate, "pcm": pcm(audio), "words": words})
                 send({"id": request_id, "cancelled" if is_cancelled(request_id) else "done": True})
             else:
-                audio, rate = create(request["text"], request)
+                audio, rate, words = create(request["text"], request)
                 if audio.size:
-                    send({"id": request_id, "rate": rate, "pcm": pcm(audio)})
+                    send({"id": request_id, "rate": rate, "pcm": pcm(audio), "words": words})
                 else:
                     send({"id": request_id, "skip": True})
         except Exception:
