@@ -371,6 +371,13 @@ button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:defaul
     width: 44px;
     height: 44px;
     flex-shrink: 0;
+    /* Centre the glyph ink, not the line box (outer 44px circle is unchanged). */
+    padding: 1px 6px 3.4px 8px;
+}
+
+/* Shown instead of the triangle while narration is running. */
+.narrator-transport .play.is-pause {
+    padding: 1px 6px;
 }
 
 /* Stop button: circular and about 20% smaller */
@@ -386,6 +393,8 @@ button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:defaul
     font-size: 13px;
     cursor: pointer;
     flex-shrink: 0;
+    /* Centre the glyph ink, not the line box (outer 35px circle is unchanged). */
+    padding: 0 6px 2.6px;
 }
 
 .stop-control:disabled {
@@ -749,6 +758,17 @@ button.highlight-trigger.is-on,.darkmode button.highlight-trigger.is-on,.sepiaMo
 .sepiaMode .voice-setting-row .smallselect{background:var(--panel);color:var(--ink)}
 #voiceDownload[hidden]{display:none}
 
-/* Reading tools: Check This Page's Text */
-.pagetext-open{width:100%;margin-top:12px}
-.pagetext-open svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+/* Reading tools: page text and OCR icon buttons. The .sidepanel prefix outranks the theme button rules. */
+.readtools{display:flex;gap:8px;margin:12px 0 2px}
+.sidepanel .readtools button.btn.toolicon{width:40px;height:36px;padding:0;justify-content:center;color:var(--green);cursor:pointer}
+.sidepanel .readtools button.btn.toolicon:hover:not(:disabled){border-color:var(--green);background:var(--green2)}
+.sidepanel .readtools button.btn.toolicon:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.sidepanel .readtools button.btn.toolicon:disabled{opacity:.45;cursor:default}
+.sidepanel .readtools button.btn.toolicon.is-busy{opacity:1;cursor:progress;border-color:var(--green);background:var(--green2)}
+.toolicon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.toolicon .ocr-scan{display:none}
+.toolicon.is-busy .ocr-glyph{opacity:.3}
+.toolicon.is-busy .ocr-scan{display:block;animation:ocr-sweep 1.1s ease-in-out infinite alternate}
+@keyframes ocr-sweep{from{transform:translateY(-5px)}to{transform:translateY(5px)}}
+@media (prefers-reduced-motion:reduce){.toolicon.is-busy .ocr-scan{animation:none}}
+#readOcrConfirm[hidden]{display:none}

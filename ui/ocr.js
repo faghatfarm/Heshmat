@@ -2,7 +2,8 @@
    All recognition runs in Python (Tesseract / PaddleOCR in isolated worker processes);
    this file only shows state and sends the user's choices. */
 (()=>{
-let st=null,job=null,info=null,bookKey=null,pollTimer=null,pageTimer=null,confirmKind=null,textRevision=0;
+let st=null,job=null,info=null,bookKey=null,pollTimer=null,pageTimer=null,confirmKind=null,confirmPage=null,textRevision=0;
+const CONFIRM_BOXES=['ocrConfirm','readOcrConfirm'];   // Text & OCR tab, Reading tab
 const ENGINES=['tesseract','paddle'];
 const RUN_BUTTONS=['ocrRunHeader','ocrRunCurrent','ocrRunMissing','ocrRunAll'];
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
@@ -95,6 +96,8 @@ function renderJob(j){
   $('ocrProgress').hidden=!active;$('ocrCancel').hidden=!active;
   $('ocrCancel').disabled=!!(j&&j.state==='cancelling');
   const can=isPdf()&&!active;RUN_BUTTONS.forEach(id=>{$(id).disabled=!can});
+  const tool=$('ocrRunCurrent');tool.classList.toggle('is-busy',active);
+  tool.title=active?'OCR is running… (Cancel is on the OCR tab)':'OCR This Page';tool.setAttribute('aria-busy',String(active));
   const bar=$('ocrBar'),wrap=bar.parentElement;
   if(active){
     const determinate=j.total>0&&j.state==='running';
@@ -170,16 +173,20 @@ async function runScope(scope,confirmed){
   }catch(e){toast(e.message)}
 }
 function showConfirm(kind,text,yes){
-  confirmKind=kind;$('ocrConfirmText').textContent=text;$('ocrConfirmYes').textContent=yes;$('ocrConfirm').hidden=false;
-  $('ocrConfirm').scrollIntoView?.({block:'nearest'});
+  hideConfirm();
+  const box=$('reading').classList.contains('active')?'readOcrConfirm':'ocrConfirm';
+  confirmKind=kind;confirmPage=currentPage;
+  $(box+'Text').textContent=text;$(box+'Yes').textContent=yes;$(box).hidden=false;
+  $(box).scrollIntoView?.({block:'nearest'});
 }
-function hideConfirm(){confirmKind=null;$('ocrConfirm').hidden=true}
-function requestOcrCurrent(){
+function hideConfirm(){confirmKind=null;CONFIRM_BOXES.forEach(id=>{$(id).hidden=true})}
+async function requestOcrCurrent(){
   if(!isPdf()){toast('Open a PDF book first.');return}
+  if(!info||!info.ok||info.page!==currentPage)await refreshPage();   // ask about the page now shown
   if(info&&info.ok&&info.page===currentPage&&info.edited){
     showConfirm('ocr',`You edited the text of page ${info.page+1}. OCR replaces your text with the newly read text.`,'Run OCR and replace');
   }else if(info&&info.ok&&info.has_native_text){
-    showConfirm('ocr',`Page ${info.page+1} already has selectable text (${info.source.label}). The text OCR reads will replace it for this page; the Native button brings the PDF text back.`,'Run OCR on this page');
+    showConfirm('ocr',`Page ${info.page+1} already has selectable text (${info.source.label}). The text OCR reads will replace it for this page; the Native button on the OCR tab brings the PDF text back.`,'Run OCR on this page');
   }else runScope('current');
 }
 async function useNative(confirmed){
@@ -232,18 +239,21 @@ $('ocrRunCurrent').addEventListener('click',requestOcrCurrent);
 $('ocrCancel').addEventListener('click',async()=>{try{const r=await callApi('ocr_cancel');renderJob(r.job)}catch(e){toast(e.message)}});
 $('ocrModeNative').addEventListener('click',()=>useNative(false));
 $('ocrModeOcr').addEventListener('click',requestOcrCurrent);
-$('ocrConfirmYes').addEventListener('click',()=>{
-  if(confirmKind==='ocr')runScope('current');
-  else if(confirmKind==='all')runScope('all',true);
-  else if(confirmKind==='native')useNative(true);
+CONFIRM_BOXES.forEach(id=>{
+  $(id+'Yes').addEventListener('click',()=>{
+    if(confirmKind==='ocr')runScope('current');
+    else if(confirmKind==='all')runScope('all',true);
+    else if(confirmKind==='native')useNative(true);
+  });
+  $(id+'No').addEventListener('click',hideConfirm);
 });
-$('ocrConfirmNo').addEventListener('click',hideConfirm);
 
 /* ---------- follow the reader ---------- */
 const baseRenderPage=window.renderPage;
 window.renderPage=function(data){
   baseRenderPage(data);
   if(!data||!data.ok)return;
+  if(confirmKind&&data.page!==confirmPage)hideConfirm();   // currentPage is updated only after this
   const key=activeBook?activeBook.id:null;
   if(key!==bookKey){bookKey=key;info=null;hideConfirm();refresh(false).then(schedulePage)}
   else schedulePage();

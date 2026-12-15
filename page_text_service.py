@@ -35,7 +35,6 @@ class PageTextService:
         # Books whose pages the window has loaded: a draft can still be saved to its own
         # book after the reader has moved on to another one.
         self._known: dict[str, dict] = {}
-        self.page_theme = False                 # "Apply reading theme to page" switch
         self.request = {"seq": 0, "book_id": "", "page": 0}
         self.attention = 0                      # bumped to ask the window to deal with a draft
         self.dirty = False                      # the window holds unsaved typing
@@ -58,6 +57,15 @@ class PageTextService:
     def _narrating(self) -> bool:
         return bool(self.narrator is not None and self.narrator.is_active())
 
+    def _narration_allows(self, stop_narration: bool) -> bool:
+        """True once no narration can read stale text. It is stopped only if the user agreed."""
+        if not self._narrating():
+            return True
+        if not stop_narration:
+            return False
+        self.narrator.stop()                    # the reading position is already saved
+        return not self._narrating()
+
     def _digest(self, page: int) -> str:
         value = f"{self.ocr.page_tag(page)}\0{self.ocr.page_text(page)}"
         return hashlib.sha1(value.encode("utf-8", "surrogatepass")).hexdigest()[:16]
@@ -74,9 +82,10 @@ class PageTextService:
     # ---- requests from the window
     def poll(self, book_id: str = "", page: int = 0) -> dict[str, Any]:
         book = self._current()
-        theme = self.backend.get_settings().get("theme", "light")
+        settings = self.backend.get_settings()
+        theme = settings.get("theme", "light")
         result = {"ok": True, "theme": theme if theme in BACKGROUNDS else "light",
-                  "page_theme": self.page_theme, "request": dict(self.request),
+                  "page_theme": settings.get("page_theme") is True, "request": dict(self.request),
                   "attention": self.attention, "reader_book": str(self.backend._open_book_id or ""),
                   "reader_is_pdf": book is not None, "narrating": self._narrating()}
         if book is not None and book.book_id == str(book_id):
@@ -124,10 +133,7 @@ class PageTextService:
         return {"ok": True, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
                 "page_width": size[0], "page_height": size[1]}
 
-    def save(self, book_id: str, page: int, text: str) -> dict[str, Any]:
-        if self._narrating():
-            return {"ok": False, "reason": "narrating",
-                    "error": "Stop narration before saving this page's text. Your changes are still in the editor."}
+    def save(self, book_id: str, page: int, text: str, stop_narration: bool = False) -> dict[str, Any]:
         info = self._known.get(str(book_id))
         if not info:
             return {"ok": False, "error": "Load the page first."}
@@ -140,26 +146,28 @@ class PageTextService:
             now = L.pdf_signature(info["path"])
             if [now[0], now[5]] != [info["signature"][0], info["signature"][5]]:
                 return {"ok": False, "error": "The PDF file has changed. Open the book again before editing."}
+            if not self._narration_allows(stop_narration):     # asked last: never stop for a rejected save
+                return {"ok": False, "reason": "narrating", "error": "Narration is playing."}
             self.ocr.edits.save(str(book_id), info["signature"], int(page), text)
         except OSError as exc:
             return {"ok": False, "error": f"Could not save the page text: {exc}"}
         self.ocr.text_revision += 1
         return {"ok": True}
 
-    def restore(self, book_id: str, page: int) -> dict[str, Any]:
-        if self._narrating():
-            return {"ok": False, "reason": "narrating",
-                    "error": "Stop narration before restoring this page's text."}
+    def restore(self, book_id: str, page: int, stop_narration: bool = False) -> dict[str, Any]:
         book = self._current()
         if book is None or book.book_id != str(book_id):
             return {"ok": False, "reason": "book_changed", "error": "The reader has switched to another book."}
+        nothing = {"ok": False, "error": "This page already shows its original text."}
+        if not self.ocr.is_page_edited(int(page)):
+            return nothing
+        if not self._narration_allows(stop_narration):
+            return {"ok": False, "reason": "narrating", "error": "Narration is playing."}
         try:
             restored = self.ocr.restore_original(int(page))
         except OSError as exc:
             return {"ok": False, "error": f"Could not restore the text: {exc}"}
-        if not restored:
-            return {"ok": False, "error": "This page already shows its original text."}
-        return {"ok": True}
+        return {"ok": True} if restored else nothing
 
 
 class PageTextWindowApi:
@@ -173,8 +181,11 @@ class PageTextWindowApi:
     def page_text_state(self, book_id="", page=0): return self._service.poll(book_id, page)
     def page_text_load(self, book_id="", page=None): return self._service.load(book_id, page)
     def page_text_render(self, book_id, page, width): return self._service.render(book_id, page, width)
-    def page_text_save(self, book_id, page, text): return self._service.save(book_id, page, text)
-    def page_text_restore(self, book_id, page): return self._service.restore(book_id, page)
+    def page_text_save(self, book_id, page, text, stop_narration=False):
+        return self._service.save(book_id, page, text, stop_narration is True)
+
+    def page_text_restore(self, book_id, page, stop_narration=False):
+        return self._service.restore(book_id, page, stop_narration is True)
 
     def page_text_dirty(self, dirty):
         self._service.dirty = bool(dirty)
@@ -220,7 +231,6 @@ class PageTextApiMixin:
         super().__init__(backend)
         self._page_text = PageTextService(backend, self._ocr, getattr(self, "_narrator", None))
         self._page_text_window = None
-        self._page_text_minimized = False
         self._page_text_lock = threading.Lock()
 
     def page_text_open(self, page):
@@ -233,10 +243,6 @@ class PageTextApiMixin:
             return {"ok": False, "error": f"Could not open the text window: {exc}"}
         return {"ok": True}
 
-    def page_text_page_theme(self, enabled):
-        self._page_text.page_theme = bool(enabled)
-        return {"ok": True}
-
     def _show_page_text_window(self):
         with self._page_text_lock:
             if self._page_text_window is not None:
@@ -246,7 +252,7 @@ class PageTextApiMixin:
             api = PageTextWindowApi(self._page_text)
             theme = self._page_text.backend.get_settings().get("theme", "light")
             url = (Path(__file__).resolve().parent / "ui" / "page_text.html").as_uri()
-            self._page_text.dirty = self._page_text_minimized = False
+            self._page_text.dirty = False
             window = webview.create_window(
                 WINDOW_TITLE, url, js_api=api, width=1180, height=740, min_size=(800, 560),
                 frameless=True, easy_drag=False, resizable=True, text_select=True,
@@ -254,8 +260,6 @@ class PageTextApiMixin:
             api._window = window
             window.events.closing += self._page_text_closing
             window.events.closed += self._page_text_closed
-            window.events.minimized += self._page_text_was_minimized
-            window.events.restored += self._page_text_was_restored
             self._page_text_window = window
 
     def _raise_page_text_window(self):
@@ -263,22 +267,13 @@ class PageTextApiMixin:
         if window is None:
             return
         try:
-            if self._page_text_minimized:
+            if not window_chrome.bring_to_front(window):    # not Windows
                 window.restore()
-                self._page_text_minimized = False
-            window.show()
-            window.on_top = True
-            window.on_top = False
+                window.show()
         except Exception as exc:
             print(f"Could not bring the text window forward: {exc}", file=sys.stderr)
 
     # The handlers below take no arguments: pywebview decides what to pass from the signature.
-    def _page_text_was_minimized(self):
-        self._page_text_minimized = True
-
-    def _page_text_was_restored(self):
-        self._page_text_minimized = False
-
     def _page_text_closing(self):
         """Alt+F4 and the taskbar close too: never drop unsaved typing silently."""
         if self._page_text.dirty:

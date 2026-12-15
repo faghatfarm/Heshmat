@@ -298,5 +298,74 @@ class NarratorUsesSavedText(Base):
         self.assertTrue(self.svc.save(self.book, 0, "new")["ok"])
 
 
+class StopOnRequest(Base):
+    def playing(self):
+        narrator = self.api._narrator
+        narrator.synth, narrator.player_factory = (lambda *a: (np.zeros(2400, dtype=np.float32), 24000)), FakePlayer
+        self.assertTrue(self.api.narrator_play(0)["ok"])
+
+    def test_save_and_restore_stop_narration_only_when_agreed(self):
+        original = self.svc.load(self.book, 0)["text"]
+        self.playing()
+        self.assertEqual(self.svc.save(self.book, 0, "Agreed edit.")["reason"], "narrating")
+        self.assertTrue(self.api._narrator.is_active())
+        self.assertTrue(self.svc.save(self.book, 0, "Agreed edit.", stop_narration=True)["ok"])
+        self.assertFalse(self.api._narrator.is_active())
+        self.playing()
+        self.assertEqual(self.svc.restore(self.book, 0)["reason"], "narrating")
+        self.assertTrue(self.svc.restore(self.book, 0, stop_narration=True)["ok"])
+        self.assertFalse(self.api._narrator.is_active())
+        self.assertEqual(self.svc.load(self.book, 0)["text"], original)
+
+    def test_a_refused_request_does_not_stop_narration(self):
+        self.svc.load(self.book, 0)
+        self.playing()
+        self.assertFalse(self.svc.save(self.book, 0, "  ", stop_narration=True)["ok"])
+        self.assertFalse(self.svc.restore(self.book, 0, stop_narration=True)["ok"])    # nothing to restore
+        self.assertTrue(self.api._narrator.is_active())
+
+
+class SettingsAndWindow(Base):
+    def test_apply_theme_to_page_survives_a_restart(self):
+        self.assertNotIn("page_theme", self.api.get_settings())
+        self.assertTrue(self.api.save_setting("page_theme", True)["ok"])
+        self.api.save_setting("theme", "sepia")
+        self.api = self.start_app()
+        self.assertIs(self.api.get_settings()["page_theme"], True)
+        self.assertIs(self.svc.poll()["page_theme"], True)
+
+    def test_bringing_the_window_forward_uses_only_win32_calls(self):
+        import window_chrome
+        calls = []
+
+        class Window:                                     # no WinForms properties may be set
+            class native:
+                class Handle:
+                    ToInt64 = staticmethod(lambda: 77)
+            def __setattr__(self, name, value):
+                raise AssertionError(f"set {name}: deadlocks from a background thread on Windows")
+
+        class Win32:
+            iconic = True
+            def is_iconic(self, hwnd): return self.iconic
+            def show_window(self, hwnd, command): calls.append(("show", hwnd, command))
+            def set_foreground(self, hwnd): calls.append(("front", hwnd))
+
+        api = Win32()
+        self.assertTrue(window_chrome.bring_to_front(Window(), api))
+        self.assertEqual(calls, [("show", 77, window_chrome.SW_RESTORE), ("front", 77)])
+        calls.clear(); api.iconic = False                 # a maximized window stays maximized
+        window_chrome.bring_to_front(Window(), api)
+        self.assertEqual(calls, [("front", 77)])
+        self.api._page_text_window = Window()
+        original, window_chrome._api = window_chrome._api, lambda: api
+        try:
+            calls.clear(); self.api._raise_page_text_window()
+        finally:
+            window_chrome._api = original
+            self.api._page_text_window = None
+        self.assertEqual(calls, [("front", 77)])
+
+
 if __name__ == "__main__":
     unittest.main()

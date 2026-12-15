@@ -10,6 +10,7 @@ const MAX_RENDER=4200,MAX_FIT_SCALE=2.5,POLL_MS=700;
 let cur=null;                     // the page shown, as returned by page_text_load
 let editing=false,busy=false,loadSeq=0,sentDirty=false,started=false;
 let requestSeq=null,attentionSeen=null,pendingRequest=null,warnedDigest='',switchWarned=false;
+let narrating=false;              // Narrator is playing or paused (from the reader's state)
 let hintTimer=null;
 // page picture and magnifier
 let enlarged=false,magnifier=false,zoomed=false,level=200,fitWidth=0,lastAvail=0;
@@ -66,7 +67,7 @@ function afterDraft(){
   if(next)return load(next.book_id,next.page);
   if(cur)return load(cur.book_id,cur.page);
 }
-function askAboutDraft(text){banner(text,'Save',save,'Discard changes',cancelEdit)}
+function askAboutDraft(text){banner(text,'Save',()=>save(false),'Discard changes',cancelEdit)}
 
 /* ---------- loading a page ---------- */
 function showEmpty(message){
@@ -88,7 +89,7 @@ async function load(bookId,page){
     const samePage=!!cur&&cur.book_id===r.book_id&&cur.page===r.page;
     cur=r;warnedDigest='';
     const scroll=area.scrollTop;
-    area.value=r.text;area.placeholder='No readable text on this page. Run OCR in Text & OCR, or press the Edit button and type it.';
+    area.value=r.text;area.placeholder='No readable text on this page. Use OCR This Page in Reading, or press the Edit button and type it.';
     setDirection();area.scrollTop=samePage?scroll:0;
     setEditing(false);
     $('ptBookTitle').textContent=r.title||'';
@@ -217,31 +218,48 @@ new ResizeObserver(()=>{
 }).observe(viewport);
 
 /* ---------- actions ---------- */
-async function save(){
+/* Saving or restoring stops a running narration, but only after the user says so. */
+function askStop(question,yes,onYes,no){
+  banner(`Narrator is playing. ${question} Your reading position is kept.`,yes,onYes,no,()=>{if(editing)area.focus()});
+}
+async function save(stopNarration){
   if(!editing||busy||!cur)return;
   if(!isDirty()){cancelEdit();return}
+  const askToStop=()=>askStop('Stop it and save this page?','Stop and save',()=>save(true),'Keep editing');
+  if(narrating&&stopNarration!==true){askToStop();return}
   busy=true;paintButtons();
   let r;
-  try{r=await api('page_text_save',cur.book_id,cur.page,area.value)}
+  try{r=await api('page_text_save',cur.book_id,cur.page,area.value,stopNarration===true)}
   catch(e){r={ok:false,error:e.message}}
   busy=false;paintButtons();
-  if(!r.ok){banner(r.error||'Could not save the text.','OK',()=>area.focus());return}
+  if(!r.ok){
+    if(r.reason==='narrating'){askToStop();return}
+    banner(r.error||'Could not save the text.','OK',()=>area.focus());return;
+  }
+  if(stopNarration===true)narrating=false;
   const page=cur.page+1;
   setEditing(false);hideBanner();
   await afterDraft();
   toast(`Saved. Narrator reads this text for page ${page}.`);
 }
+async function doRestore(target,stopNarration){
+  try{
+    const r=await api('page_text_restore',target.book_id,target.page,stopNarration);
+    if(!r.ok){
+      if(r.reason==='narrating'){askStop('Stop it and restore this page?','Stop and restore',()=>doRestore(target,true),'Keep my text');return}
+      toast(r.error||'Could not restore the text.');return;
+    }
+    if(stopNarration)narrating=false;
+    await load(target.book_id,target.page);
+    toast('Original text restored.');
+  }catch(e){toast(e.message)}
+}
 function restoreOriginal(){
   if(!cur||!cur.edited)return;
-  const target=cur;
-  banner(`Restore the original text of page ${target.page+1}? Your changes to this page are removed.`,'Restore original',async()=>{
-    try{
-      const r=await api('page_text_restore',target.book_id,target.page);
-      if(!r.ok){banner(r.error||'Could not restore the text.','OK');return}
-      await load(target.book_id,target.page);
-      toast('Original text restored.');
-    }catch(e){toast(e.message)}
-  },'Keep my text');
+  const target=cur,stop=narrating;
+  banner(`Restore the original text of page ${target.page+1}? Your changes to this page are removed.`+
+         (stop?' Narration stops, and your reading position is kept.':''),
+         stop?'Stop and restore':'Restore original',()=>doRestore(target,stop),'Keep my text');
 }
 async function copyAll(){
   const text=area.value;
@@ -270,7 +288,7 @@ $('ptEdit').addEventListener('click',()=>{
   if(enlarged)setEnlarged(false);
   area.focus();area.setSelectionRange(0,0);area.scrollTop=0;
 });
-$('ptSave').addEventListener('click',save);
+$('ptSave').addEventListener('click',()=>save(false));
 $('ptCancel').addEventListener('click',cancelEdit);
 $('ptOriginal').addEventListener('click',restoreOriginal);
 $('ptCopy').addEventListener('click',copyAll);
@@ -287,7 +305,7 @@ $('ptEnlarge').addEventListener('click',()=>setEnlarged(!enlarged));
 $('ptMagnifier').addEventListener('click',()=>setMagnifier(!magnifier));
 document.querySelectorAll('[data-zoom]').forEach(b=>b.addEventListener('click',()=>setLevel(Number(b.dataset.zoom))));
 document.addEventListener('keydown',e=>{
-  if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();save();return}
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();save(false);return}
   if(e.key!=='Escape')return;
   if(!$('ptBanner').hidden){hideBanner();if(editing)area.focus()}
   else if(magnifier)setMagnifier(false);
@@ -355,6 +373,7 @@ async function poll(){
     const r=await api('page_text_state',cur?cur.book_id:'',cur?cur.page:0);
     if(r&&r.ok){
       applyTheme(r.theme,r.page_theme);
+      narrating=!!r.narrating;
       if(!busy)follow(r);
       if(attentionSeen===null)attentionSeen=r.attention;
       else if(r.attention!==attentionSeen){

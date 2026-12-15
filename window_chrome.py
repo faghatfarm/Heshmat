@@ -120,6 +120,8 @@ class _Win32:
             "GetAsyncKeyState": ([ctypes.c_int], ctypes.c_short),
             "GetSystemMetrics": ([ctypes.c_int], ctypes.c_int),
             "IsZoomed": ([hwnd], wintypes.BOOL),
+            "IsIconic": ([hwnd], wintypes.BOOL),
+            "SetForegroundWindow": ([hwnd], wintypes.BOOL),
             "ShowWindow": ([hwnd, ctypes.c_int], wintypes.BOOL),
             "SetWindowPos": ([hwnd, hwnd, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, uint],
                              wintypes.BOOL),
@@ -187,6 +189,12 @@ class _Win32:
 
     def show_window(self, hwnd: int, command: int) -> None:
         self.user32.ShowWindow(hwnd, command)
+
+    def is_iconic(self, hwnd: int) -> bool:
+        return bool(self.user32.IsIconic(hwnd))
+
+    def set_foreground(self, hwnd: int) -> bool:
+        return bool(self.user32.SetForegroundWindow(hwnd))
 
     def monitor_rects(self, hwnd: int):
         """((left, top, right, bottom) of the monitor, same for its work area) or None."""
@@ -378,6 +386,28 @@ def toggle_maximize(window: Any, api: Any = None) -> Optional[bool]:
     except Exception as exc:
         _log(f"maximize failed: {exc}")
         return None
+
+
+def bring_to_front(window: Any, api: Any = None) -> bool:
+    """Un-minimize (keeping a maximized window maximized) and focus; False if unavailable.
+
+    Uses ctypes on purpose. Setting a WinForms property such as TopMost from a background
+    thread keeps Python's lock while Windows waits for the window procedure, which is
+    Python code here: the two threads then wait for each other and the app freezes.
+    ctypes releases the lock during the call.
+    """
+    api = api or _api()
+    if api is None or window is None:
+        return False
+    try:
+        hwnd = handle_of(window)
+        if api.is_iconic(hwnd):
+            api.show_window(hwnd, SW_RESTORE)
+        api.set_foreground(hwnd)
+        return True
+    except Exception as exc:
+        _log(f"bring to front failed: {exc}")
+        return False
 
 
 def start_drag(window: Any, api: Any = None) -> bool:

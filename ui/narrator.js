@@ -6,6 +6,7 @@ function show(r){
   state=r.state||'stopped';
   const active=state!=='stopped',running=active&&state!=='paused';
   play.textContent=running?'Ⅱ':'▶';
+  play.classList.toggle('is-pause',running);
   play.title=running?'Pause':state==='paused'?'Resume':'Play from the current page';
   play.setAttribute('aria-label',play.title);
   stopBtn.disabled=!active;

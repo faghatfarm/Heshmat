@@ -1,0 +1,78 @@
+HESHMAT — PRECISE USER-CHANGES-INTO-CLAUDE MERGE
+
+Merge direction
+---------------
+Claude's files from the original uploaded ZIP were used as the base.
+The user's three files in "My code changes" were inspected and their changes
+were copied into Claude's corresponding files. No Claude file was replaced by
+the user's full file.
+
+Changes applied
+---------------
+1. ui/index.html
+   - Applied the user's updated Library rail icon.
+   - Applied the user's Check This Page's Text button presentation in Reading.
+   - Removed the old Reading-side OCR button/confirmation UI as in the user's
+     layout and moved the OCR-this-page button into the OCR tab's Run OCR row.
+   - All other Claude HTML content was retained.
+
+2. ui/styles.css
+   - Applied the user's Play/Pause glyph alignment and Stop glyph alignment.
+   - Applied the user's page-text button styling and removed only the old
+     Reading-side OCR icon-button styling that no longer applies.
+   - All other Claude CSS content was retained.
+
+3. ui/narrator.js
+   - Added the user's narrator.js as a new file. Claude's index.html already
+     referenced narrator.js, so no script tag change was necessary.
+
+4. ui/ocr.js (small required compatibility adjustment)
+   - The user's layout moves OCR confirmation into the OCR tab and removes
+     readOcrConfirm from Reading. Updated Claude's OCR controller to use the
+     single remaining ocrConfirm panel. This prevents null-element access and
+     keeps the moved OCR-this-page control wired to the existing handler.
+
+Claude preservation check
+-------------------------
+A SHA-256 comparison confirmed that every file from Claude's supplied ZIP
+remains byte-identical except the three intentional integration targets:
+ui/index.html, ui/styles.css, and ui/ocr.js. No Claude files were deleted.
+The only added source file is ui/narrator.js.
+
+Checks performed
+----------------
+- Node.js syntax checks: app.js, narrator.js, ocr.js, page_text.js,
+  page_text_launcher.js — passed.
+- Python compile checks for the Python files supplied in the ZIP — passed.
+- HTML parsing and duplicate-ID scan — passed; no duplicate IDs.
+- Required DOM IDs for app.js, narrator.js, and ocr.js — present.
+- narrator.js references: all 13 referenced DOM IDs exist.
+- CSS parsing — passed; no top-level parse errors.
+- Headless Chromium Narrator UI harness — passed for Play, Pause, Stop,
+  speed, volume, voice selection, Kokoro generation mode, model quality,
+  CPU performance, Preview, Download, and the expected API-call wiring.
+- Headless Chromium OCR layout/controller harness — passed for the moved
+  OCR-this-page button, single OCR confirmation panel, and click handler.
+
+Limitations
+-----------
+The uploaded ZIP is not a complete runnable Heshmat installation. It omits
+several modules referenced by main.py and/or the UI, including webview,
+window_resize.py, bookmark_backend.py, narrator_service.py, ocr_service.py,
+smart_pause.py, ocr_logic.py, narrator_highlight.js, smart_pause.js,
+page_thumbnails.js, and resize.js. The Python unittest suite therefore cannot
+start in this environment (it stops at ModuleNotFoundError: webview).
+The Narrator UI was tested against a controlled mock API; its actual Python
+service methods and full desktop runtime could not be exercised from this ZIP.
+No claim is made that the complete desktop application has passed end-to-end
+runtime testing.
+
+Installation guidance
+---------------------
+From this package, copy/replace only these files in the complete local Heshmat
+installation:
+- ui/index.html
+- ui/styles.css
+- ui/ocr.js
+- ui/narrator.js (new file)
+Keep every other file in the complete Heshmat installation unchanged.

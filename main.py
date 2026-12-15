@@ -1,5 +1,8 @@
 from pathlib import Path
+import faulthandler
 import sys
+import threading
+import time
 
 import webview
 
@@ -40,9 +43,31 @@ class WindowApi(PageTextApiMixin, NarratorApiMixin, OcrApiMixin, SmartPauseApiMi
         return {"ok": True, "maximized": maximized}
 
 
+def start_crash_log(folder):
+    """Record what every thread was doing if Heshmat crashes, or stops running Python for 20 s."""
+    try:
+        path = Path(folder) / "crash.log"
+        if path.exists() and path.stat().st_size > 1_000_000:
+            path.unlink()
+        log = open(path, "a", encoding="utf-8")     # stays open for faulthandler
+        faulthandler.enable(log)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+    def heartbeat():
+        # A frozen interpreter cannot postpone this timer, so the timer writes the stacks.
+        while True:
+            faulthandler.dump_traceback_later(20, file=log)
+            time.sleep(5)
+
+    threading.Thread(target=heartbeat, name="freeze-watch", daemon=True).start()
+    return log
+
+
 def main():
     root = Path(__file__).resolve().parent
     backend = HeshmatBackend()
+    start_crash_log(backend.heshmat_data_dir)
     webview.settings["ALLOW_FILE_URLS"] = True
     api = WindowApi(backend)
     window = webview.create_window(
