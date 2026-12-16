@@ -354,13 +354,21 @@ button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:defaul
 
 /* Narrator controls in bottom transport */
 .narrator-transport {
-    display: flex;
+    display: grid;
+    /* Reserve the status column so label changes never move the controls. */
+    grid-template-columns: 94px;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
 }
 
 .narrator-transport .tag {
+    justify-self: end;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 9px;
     padding: 5px 7px;
     white-space: nowrap;
@@ -535,14 +543,10 @@ button.play{cursor:pointer;flex-shrink:0}.play:disabled{opacity:.4;cursor:defaul
     }
 
     .narrator-transport {
+        grid-template-columns: 76px;
         gap: 5px;
     }
 
-    .narrator-transport .tag {
-        max-width: 76px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
 
     .playcontrols {
         gap: 7px;
