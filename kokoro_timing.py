@@ -181,4 +181,43 @@ def boundaries(text, timings, seconds, tokenizer, lang):
         if previous <= begin < end:
             result.append((begin, end-begin, m.group(), m.start()))
             previous = end
+    # US connected speech can turn a final /t/ and a following article
+    # into a tap and schwa. Repair only missing pairs, after normal alignment,
+    # so no existing timestamp, offset or match decision can change.
+    if lang == "en-us" and "ɾ" in spoken and len(result) + 2 <= len(tokens):
+        by_offset = {row[3]: row for row in result}
+        for n in range(1, len(tokens)):
+            word, article = tokens[n-1:n+1]
+            if (article.group().lower() != "a" or expected[n] != "eɪ"
+                    or not text[word.end():article.start()].isspace()
+                    or word.start() in by_offset or article.start() in by_offset):
+                continue
+            ref = expected[n-1]
+            if len(ref) < 2 or ref[-1] != "t" or ref[-2] not in vowels:
+                continue
+            # Both adjacent words must already be timed (or this is an
+            # utterance edge). Consume exactly the sounds between them.
+            before = by_offset.get(tokens[n-2].start()) if n > 1 else None
+            after = by_offset.get(tokens[n+1].start()) if n+1 < len(tokens) else None
+            if (n > 1 and not before) or (n+1 < len(tokens) and not after):
+                continue
+            lo = before[0] + before[1] if before else 0.
+            hi = after[0] if after else seconds
+            gap = [k for k, (idx, _) in enumerate(actual)
+                   if timings[idx].start >= lo - 1e-8 and timings[idx].end <= hi + 1e-8]
+            if len(gap) != len(ref) + 1:
+                continue
+            first, last = gap[0], gap[-1]
+            if (spoken[first:last+1] not in (ref[:-1] + "ɾə", ref[:-1] + "ɾɐ")
+                    or not boundary(first) or not boundary(last+1)
+                    or any(boundary(k) for k in range(first+1, last+1))):
+                continue
+            begin = timings[actual[first][0]].start
+            tap = timings[actual[last-1][0]].end
+            vowel = timings[actual[last][0]]
+            if lo - 1e-8 <= begin < tap <= vowel.start < vowel.end <= hi + 1e-8:
+                by_offset[word.start()] = (begin, tap-begin, word.group(), word.start())
+                by_offset[article.start()] = (vowel.start, vowel.end-vowel.start, article.group(), article.start())
+        if len(by_offset) > len(result):
+            return sorted(by_offset.values(), key=lambda row: row[3])
     return result

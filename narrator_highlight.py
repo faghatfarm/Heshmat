@@ -440,6 +440,53 @@ class PdfWords:
                 best, score = scanned, scanned_score
             return self._keep(page, best)
 
+    def recover_ocr_line(self, page, stream, tokens, hits):
+        """Recover one unused native box on an independently verified OCR line.
+
+        Two adjacent transcription errors can straddle a line break and defeat
+        the usual single-word substitution. Never move a hit, realign the page,
+        or apply this fallback to user edits or text-only books.
+        """
+        if not self.ocr or not stream.words or not any(t and not h for t, h in zip(tokens, hits)):
+            return
+        if stream.payloads[0][0][3] is None or stream.payloads[0][0][3][0] != "pdf":
+            return
+        tag = getattr(self.ocr, "page_tag", lambda _: "")(page)
+        if not isinstance(tag, str) or not tag.startswith(("paddle|", "tesseract|")):
+            return
+        from collections import Counter
+        from difflib import SequenceMatcher
+
+        lines = Counter(tuple(filter(None, map(normalize_word, line.split())))
+                        for line in self.ocr.page_text(page).splitlines())
+        rows = {}
+        for j, payloads in enumerate(stream.payloads):
+            rows.setdefault(payloads[0][3], []).append(j)
+        used = {j for row in hits for j in row}
+        exact = {row[0]: i for i, row in enumerate(hits)
+                 if len(row) == 1 and tokens[i] == stream.words[row[0]]}
+        for row in rows.values():
+            if len(row) < 3 or row[-1] - row[0] + 1 != len(row):
+                continue
+            missing = [j for j in row if j not in used]
+            if len(missing) != 1:
+                continue
+            j = missing[0]
+            starts = {exact[k] - (k - row[0]) for k in row if k in exact}
+            if len(starts) != 1 or any(k != j and k not in exact for k in row):
+                continue
+            start = starts.pop()
+            if start < 0 or start + len(row) > len(tokens):
+                continue
+            i = start + j - row[0]
+            if hits[i] or lines[tuple(tokens[start:start + len(row)])] != 1:
+                continue
+            spoken, printed = tokens[i], stream.words[j]
+            if (min(len(spoken), len(printed)) >= 5 and spoken[:2] == printed[:2]
+                    and spoken not in stream.exact and tokens.count(spoken) == 1
+                    and SequenceMatcher(None, spoken, printed).ratio() >= .70):
+                hits[i] = [j]
+
     def _keep(self, page, words):
         self._cache[page] = words
         while len(self._cache) > 16:
@@ -671,6 +718,8 @@ class HighlightTracker:
             hits = _ordered_matches(tokens, stream.words, stream.breaks)
         else:
             hits, _ = align(stream, tokens)
+            if isinstance(self.words, PdfWords):
+                self.words.recover_ocr_line(page, stream, tokens, hits)
         return [[box for j in row for box in stream.payloads[j]] for row in hits]
 
     def _match(self, index):
