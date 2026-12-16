@@ -440,28 +440,55 @@ class PdfWords:
                 best, score = scanned, scanned_score
             return self._keep(page, best)
 
-    def recover_ocr_line(self, page, stream, tokens, hits):
+    def recover_ocr_line(self, page, stream, tokens, hits, *, edit=None):
         """Recover one unused native box on an independently verified OCR line.
 
         Two adjacent transcription errors can straddle a line break and defeat
         the usual single-word substitution. Never move a hit, realign the page,
-        or apply this fallback to user edits or text-only books.
+        or infer a box from words introduced by an edit. On edited pages
+        verify the original OCR line and its exact mapping to the saved text.
         """
         if not self.ocr or not stream.words or not any(t and not h for t, h in zip(tokens, hits)):
             return
-        if stream.payloads[0][0][3] is None or stream.payloads[0][0][3][0] != "pdf":
+        # Before edits are projected, the stream holds individual PDF
+        # records. The ordinary playback stream wraps each in a list.
+        records = stream.payloads if edit else [row[0] for row in stream.payloads]
+        if not records[0][3] or records[0][3][0] != "pdf":
             return
-        tag = getattr(self.ocr, "page_tag", lambda _: "")(page)
+        # page_tag masks the original OCR source once a correction is saved.
+        tag = getattr(self.ocr, "_stored_tag" if edit else "page_tag", lambda _: "")(page)
         if not isinstance(tag, str) or not tag.startswith(("paddle|", "tesseract|")):
             return
         from collections import Counter
         from difflib import SequenceMatcher
 
-        lines = Counter(tuple(filter(None, map(normalize_word, line.split())))
-                        for line in self.ocr.page_text(page).splitlines())
+        def line_tokens(text):
+            for line in text.splitlines():
+                yield tuple(filter(None, map(normalize_word, line.split())))
+
+        if edit:
+            original, saved, alignment = edit
+            lines = Counter(line_tokens(original))
+            # Only a unique, intact row whose words still refer to the
+            # original indices may inherit a recovered box.
+            unchanged = set()
+            offset = 0
+            saved_lines = list(line_tokens(saved))
+            counts = Counter(saved_lines)
+            for line in saved_lines:
+                mapped = alignment[offset:offset + len(line)]
+                offset += len(line)
+                if len(line) < 3 or counts[line] != 1 or len(mapped) != len(line) or not mapped[0]:
+                    continue
+                first = mapped[0][0]
+                if (tuple(tokens[first:first + len(line)]) == line
+                        and all(hit == [first + k] for k, hit in enumerate(mapped))):
+                    unchanged.add((first, line))
+        else:
+            lines = Counter(line_tokens(self.ocr.page_text(page)))
         rows = {}
-        for j, payloads in enumerate(stream.payloads):
-            rows.setdefault(payloads[0][3], []).append(j)
+        for j, record in enumerate(records):
+            rows.setdefault(record[3], []).append(j)
         used = {j for row in hits for j in row}
         exact = {row[0]: i for i, row in enumerate(hits)
                  if len(row) == 1 and tokens[i] == stream.words[row[0]]}
@@ -479,7 +506,8 @@ class PdfWords:
             if start < 0 or start + len(row) > len(tokens):
                 continue
             i = start + j - row[0]
-            if hits[i] or lines[tuple(tokens[start:start + len(row)])] != 1:
+            line = tuple(tokens[start:start + len(row)])
+            if hits[i] or lines[line] != 1 or (edit and (start, line) not in unchanged):
                 continue
             spoken, printed = tokens[i], stream.words[j]
             if (min(len(spoken), len(printed)) >= 5 and spoken[:2] == printed[:2]
@@ -677,7 +705,7 @@ class HighlightTracker:
         """Measure a page ahead of the voice (scanned pages take a few seconds)."""
         self.words(page)
 
-    def _edited_units(self, physical, original, edited):
+    def _edited_units(self, page, physical, original, edited):
         # Bind original reading order to geometry first. Only this step may
         # jump columns. Keep one slot per edited word, including empty slots
         # for insertions. Use the full saved page even when Smart Pause has
@@ -687,6 +715,8 @@ class HighlightTracker:
         boxes, _ = align(stream, source.words)
         transcript = WordStream((t, t) for t in edited.split())
         hits = _ordered_matches(transcript.words, source.words, source.breaks, edited_breaks=transcript.breaks)
+        if original and isinstance(self.words, PdfWords):
+            self.words.recover_ocr_line(page, stream, source.words, boxes, edit=(original, edited, hits))
         return [(t, [stream.payloads[w] for j in row for w in boxes[j]])
                 for t, row in zip(transcript.payloads, hits)]
 
@@ -704,7 +734,7 @@ class HighlightTracker:
                 edited = True
                 if physical:
                     self._edited_with_geometry.add(number)
-                units.extend(self._edited_units(physical, *edit))
+                units.extend(self._edited_units(number, physical, *edit))
             else:
                 units.extend((t, [payload]) for t, payload in physical)
 

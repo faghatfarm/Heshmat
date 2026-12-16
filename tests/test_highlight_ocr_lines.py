@@ -53,3 +53,46 @@ class OCRLineTests(unittest.TestCase):
                 data = self.layout(**kwargs)
                 self.assertEqual(data["sources"][:3], [[(0, 0)], [(0, 1)], [(0, 2)]])
                 self.assertEqual(data["sources"][3], [])
+
+class SavedEditRecoveryTests(unittest.TestCase):
+    def heading(self, saved, tag="paddle|eng|ocr-v1", original="Your First 100 Million"):
+        ocr = Mock()
+        ocr.is_page_edited.return_value = True
+        ocr.page_tag.return_value = "native-manual|edited"
+        ocr._stored_tag.return_value = tag
+        ocr._raw_text.return_value = original + "\nhs Irish charm"
+        ocr.page_text.return_value = saved
+        words = PdfWords(None, "", ocr)
+        records = []
+        for line, text in enumerate(["Your First 100 Mill'OIl", "his Irish charm"]):
+            for i, t in enumerate(text.split()):
+                records.append((t, (.1*i, .1*line, .1*i+.09, .1*line+.04), ("pdf", line, 0)))
+        words._keep(0, records)
+        tracker = HighlightTracker(words)
+        for i, text in enumerate(saved.splitlines()):
+            tracker.add(i, text, 0)
+        tracker.locate(1, 0, 2)
+        return tracker
+
+    def test_edit_elsewhere_preserves_original_box_after_seek(self):
+        for engine in ("paddle", "tesseract"):
+            with self.subTest(engine=engine):
+                tracker = self.heading("Your First 100 Million\nhs Irish charm plus notes", engine+"|eng|ocr-v1")
+                sheet = tracker.timed_layout(0, [], [[125, 390, 15, 22]])
+                self.assertEqual(sheet["sources"], [[(0, 3)]])
+                self.assertEqual(sheet["cues"][0][:2], [125, 390])
+                self.assertAlmostEqual(tracker.locate(0, 15, 22)["rects"][0][0], .3)
+
+    def test_inserted_occurrence_does_not_inherit_the_printed_box(self):
+        tracker = self.heading("Your First 100 Million\nhs Irish charm\nMillion is repeated.")
+        self.assertTrue(tracker.locate(0, 15, 22)["rects"])
+        self.assertFalse(tracker.locate(2, 0, 7)["rects"])
+
+    def test_modified_line_duplicate_line_and_missing_provenance_are_excluded(self):
+        for heading, tail, tag in [
+                ("Your First 100 Millions", "", "paddle|eng|ocr-v1"),
+                ("Your First 100 Million", "\nYour First 100 Million", "paddle|eng|ocr-v1"),
+                ("Your First 100 Million", "", "native-manual")]:
+            with self.subTest(heading=heading, tail=tail, tag=tag):
+                tracker = self.heading(heading + "\nhs Irish charm" + tail, tag)
+                self.assertFalse(tracker.locate(0, 15, len(heading))["rects"])
