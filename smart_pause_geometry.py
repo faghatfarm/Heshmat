@@ -114,7 +114,7 @@ def _indent_boundary(previous: dict, current: dict, following: dict,
 
 def _cache_key(book, page: int, tag: str):
     return (str(getattr(book, "path", "")), repr(getattr(book, "signature", None)),
-            int(page), str(tag or ""))
+            int(page), str(tag or ""), getattr(book, "layout_ids", {}).get(str(page)))
 
 
 def _as_paddle_layout(data: dict) -> dict | None:
@@ -188,7 +188,8 @@ def _saved_paddle_layout(ocr, book, page: int) -> dict | None:
     for path in candidates:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("sig") != book.signature:
+            if (data.get("sig") != book.signature
+                    or data.get("layout_id") != getattr(book, "layout_ids", {}).get(str(page))):
                 continue
             layout = _as_paddle_layout(data)
             if layout:

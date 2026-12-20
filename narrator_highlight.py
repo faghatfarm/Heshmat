@@ -390,6 +390,7 @@ class PdfWords:
         self._scan_lock = threading.Lock()           # one Tesseract at a time
         self._cache = {}
         self._scans = {}                             # page -> None while running, else words
+        self._layout_versions = {}
         self._page_aspect = {}                       # page -> page height / width
 
     def edit_sources(self, page):
@@ -398,8 +399,15 @@ class PdfWords:
             return self.ocr._raw_text(page), self.ocr.page_text(page)
         return None
 
+    def _layout_version(self, page):
+        book = getattr(self.ocr, "_book", None)
+        return getattr(book, "layout_ids", {}).get(str(page))
+
     def __call__(self, page):
         with self._lock:
+            if page in self._cache and self._layout_versions.get(page) != self._layout_version(page):
+                self._cache.pop(page, None)
+                self._layout_versions.pop(page, None)
             if page in self._cache:
                 return self._cache[page]
             if page in self._scans and self._scans[page] is None:
@@ -516,9 +524,12 @@ class PdfWords:
                 hits[i] = [j]
 
     def _keep(self, page, words):
+        self._layout_versions[page] = self._layout_version(page)
         self._cache[page] = words
         while len(self._cache) > 16:
-            self._cache.pop(next(iter(self._cache)))
+            oldest = next(iter(self._cache))
+            self._cache.pop(oldest)
+            self._layout_versions.pop(oldest, None)
         return words
 
     def cell_box(self, page, order):
@@ -620,8 +631,12 @@ class PdfWords:
                 if book is None:
                     return []
                 path, signature = self.ocr._layout_file(page), book.signature
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("sig") != signature:
+                revision = getattr(book, "layout_ids", {}).get(str(page))
+                tag = getattr(book, "tags", {}).get(str(page), "")
+                if tag.startswith("tesseract|"):
+                    return []
+                data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("sig") != signature or data.get("layout_id") != revision:
                 return []
             width, height = float(data["page_w"]), float(data["page_h"])
             self._page_aspect[page] = height / width

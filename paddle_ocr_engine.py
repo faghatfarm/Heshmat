@@ -216,8 +216,9 @@ def check_paddleocr_support() -> tuple[str, str]:
     return paddleocr_version, paddle_version
 
 
-def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4):
-    """Create a CPU-only, lightweight PaddleOCR 3.x pipeline once per OCR batch."""
+def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4,
+                      *, local_models: dict[str, str] | None = None):
+    """Build a CPU pipeline. Persistent workers supply both validated local model paths."""
     if language not in LANGUAGE_CONFIG:
         raise OCRError(f"Unsupported OCR language selection: {language}")
 
@@ -227,7 +228,12 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
     # an existing PP-OCRv6_medium_rec directory without inference.yml is treated
     # as a cache hit by PaddleX 3.7 and causes a FileNotFoundError instead of a
     # fresh download. Complete models and non-OCR models are left untouched.
-    repaired_models = repair_incomplete_paddlex_cache(cache_path)
+    if local_models is not None:
+        for role in ("detection", "recognition"):
+            folder = local_models[f"text_{role}_model_dir"]
+            if not _paddlex_model_dir_is_complete(folder):
+                raise OCRError(f"Incomplete local OCR model: {Path(folder).name}")
+    repaired_models = [] if local_models is not None else repair_incomplete_paddlex_cache(cache_path)
     # PaddleX reads these settings before pipeline/model initialization. Keep
     # large model files inside Heshbil's data directory instead of scattering
     # them in home. Detect the Paddle version before importing its native DLLs.
@@ -280,6 +286,8 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
 
         def _construct_pipeline():
             model_kwargs = paddle_model_kwargs(language)
+            if local_models is not None:
+                model_kwargs.update(local_models)
             return PaddleOCR(
                 **model_kwargs,
                 device="cpu",
@@ -312,6 +320,8 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
         try:
             pipeline = _construct_pipeline()
         except Exception as first_error:
+            if local_models is not None:
+                raise
             repaired_after_failure = repair_incomplete_paddlex_cache(cache_path)
             if not repaired_after_failure:
                 raise

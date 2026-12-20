@@ -2,7 +2,8 @@
 
 This connects Heshbil's existing OCR code to Heshmat without rewriting it:
 
-* ``ocr_engine.py`` / ``paddle_ocr_engine.py`` - the Tesseract and PaddleOCR engines (unchanged).
+* ``ocr_engine.py`` / ``paddle_ocr_engine.py`` - the Tesseract and PaddleOCR engines.
+* ``paddle_worker.py`` - one lazy model owner shared by manual and background Paddle requests.
 * ``ocr_logic.py``  - Heshbil's page-source tags, merge / fallback rules and scheduling decisions.
 * ``ocr_workers.py`` - Heshbil's isolated worker processes (one-shot run + persistent background worker).
 
@@ -21,6 +22,7 @@ import shutil
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,7 @@ import pymupdf as fitz
 
 import ocr_logic as L
 import ocr_workers as W
+import paddle_worker as P
 from backend import atomic_json_write
 from ocr_engine import LANGUAGES as OCR_LANGUAGES, OCRError, check_ocr_support, find_tesseract
 from page_edits import PageEditStore
@@ -69,6 +72,7 @@ class _BookText:
     def __init__(self, book_id: str, path: str, title: str, signature: list, page_count: int):
         self.book_id, self.path, self.title = str(book_id), str(path), str(title or "")
         self.signature, self.page_count = list(signature), int(page_count)
+        self.layout_ids: dict[str, str] = {}  # bind each saved geometry to its text replacement
         self.texts: dict[int, str] = {}      # pages whose text is NOT plain native text
         self.tags: dict[str, str] = {}       # page -> provenance tag (see ocr_logic)
 
@@ -100,6 +104,9 @@ class OcrService:
         self._session_active = False
         # manual job
         self._job: dict | None = None
+        self._paddle = P.PaddleWorker()
+        self._closed = False
+        self._resetting = False
 
     # ------------------------------------------------------------------ settings
     def settings(self) -> dict[str, Any]:
@@ -140,13 +147,21 @@ class OcrService:
             stored = str(value or "").strip()
         else:
             return {"ok": False, "error": "Unsupported OCR setting."}
-        self.write_settings({key: stored})
         with self._lock:
+            before = self.settings()
+            self.write_settings({key: stored})
+            after = self.settings()
+            changed = any(before[k] != after[k] for k in ("engine", "language"))
+            if changed:
+                self._cancel_job_locked()
+                self._bg_attempted.clear()
             self._engine_checks.clear()
             self._bg_unavailable = None
             self._bg_error = ""
-            if key in ("ocr_engine", "ocr_language", "tesseract_cmd") or (key == "auto_ocr" and not stored):
+            if changed or key == "tesseract_cmd" or (key == "auto_ocr" and not stored):
                 self._stop_background(force=True)
+            if changed:
+                self._paddle.retire_idle()
         return {"ok": True, "settings": self.settings()}
 
     # ------------------------------------------------------------------ engine checks
@@ -242,6 +257,7 @@ class OcrService:
             data = json.loads(self._cache_file(state.book_id).read_text(encoding="utf-8"))
             if not _signature_matches(data.get("sig"), state.signature):
                 return False
+            state.layout_ids = dict(data.get("layout_ids", {}))
             state.tags = {str(k): str(v) for k, v in dict(data.get("tags", {})).items()}
             state.texts = {int(k): str(v) for k, v in dict(data.get("pages", {})).items()}
             return True
@@ -278,6 +294,7 @@ class OcrService:
         try:
             atomic_json_write(self._cache_file(book.book_id), {
                 "schema": CACHE_SCHEMA, "sig": book.signature, "tags": book.tags,
+                "layout_ids": book.layout_ids,
                 "pages": {str(k): v for k, v in sorted(book.texts.items())}})
             return True
         except OSError:
@@ -310,12 +327,13 @@ class OcrService:
     def native_text(self, page: int) -> str:
         page = int(page)
         with self._lock:
+            original = self._book
             cached = self._native.get(page)
         if cached is not None:
             return cached
         text = self._extract_native([page]).get(page, "")
         with self._lock:
-            if self._book is not None:
+            if self._book is original and original is not None:
                 self._native[page] = text
                 while len(self._native) > NATIVE_CACHE_PAGES:
                     self._native.pop(next(iter(self._native)))
@@ -430,14 +448,22 @@ class OcrService:
     def _remember_layout(self, page: int, diagnostic: dict | None) -> None:
         book = self._book
         data = L.layout_words_from_diagnostic(diagnostic or {})
-        if data is None or book is None:
+        if book is None:
             return
+        # The text cache and the sidecar are separate atomic writes. Reject a
+        # mismatched pair even after a crash, failed write or same-tag replacement.
+        revision = book.layout_ids[str(page)] = uuid.uuid4().hex
+        path = self._layout_file(page)
+        if data is not None:
+            try:
+                atomic_json_write(path, {"sig": book.signature, "layout_id": revision, **data})
+                return
+            except (OSError, ValueError, TypeError):
+                pass
         try:
-            atomic_json_write(self._layout_file(page), {
-                "sig": book.signature, "raw": data["raw"], "sorted": data["sorted"],
-                "page_w": data["page_w"], "page_h": data["page_h"]})
-        except (OSError, ValueError, TypeError):
-            pass
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # readers also check the revision
 
     def _retitled(self, page: int, text: str) -> str:
         """Read a title printed over several lines of big type as ONE sentence (OCR pages only)."""
@@ -454,7 +480,8 @@ class OcrService:
             groups = []
             try:
                 data = json.loads(self._layout_file(page).read_text(encoding="utf-8"))
-                if data.get("sig") == book.signature:
+                if (data.get("sig") == book.signature
+                        and data.get("layout_id") == book.layout_ids.get(str(page))):
                     layout = {"raw": [tuple(w) for w in data["raw"]], "page_w": data["page_w"],
                               "page_h": data["page_h"]}
                     groups = L.layout_title_groups(layout)
@@ -518,8 +545,12 @@ class OcrService:
     def begin_session(self) -> None:
         """A narration session started: every page may get one background OCR attempt again."""
         with self._lock:
+            if self._bg_task and "stop" in self._bg_task:
+                self._stop_background(force=True)
             self._session_active = True
             self._bg_attempted.clear()
+            if self._bg_unavailable and self._bg_unavailable[0] == "paddle":
+                self._bg_unavailable = None
             self._bg_status = ""
 
     def end_session(self) -> None:
@@ -552,19 +583,31 @@ class OcrService:
         page = int(page)
         with self._lock:
             book = self._book
-            if book is None or page in self._bg_attempted:
+            if self._closed or self._resetting or book is None or page in self._bg_attempted:
                 return
             s = self.settings()
             if not s["auto_ocr"] or self._job_state() in ACTIVE_JOB_STATES:
+                return
+            if s["engine"] == "paddle" and not self._session_active:
                 return
             if not L.auto_ocr_page_needs_processing(self.page_text(page), self.page_tag(page), False,
                                                     s["engine"], s["language"]):
                 return
             task = self._bg_task
             if not L.should_start_background_ocr(buffered_seconds, waiting_for_page=waiting, paused=paused):
-                if task is not None:
+                if task and "stop" in task:
+                    task["idle"] = True
+                    self._paddle.priority(task["stop"], idle=True)
+                elif task is not None:
                     W.set_process_priority(task.get("process"), idle=True)
                 self._bg_status = "Paused with narration" if paused else "Waiting for the audio buffer"
+                return
+            if s["engine"] == "paddle":
+                if task is None:
+                    self._start_paddle_background(s, book, page)
+                elif "stop" in task:
+                    task["idle"] = buffered_seconds < L.AUTO_OCR_CRITICAL_BUFFER_SECONDS and not waiting
+                    self._paddle.priority(task["stop"], idle=task["idle"])
                 return
             if task is None:
                 task = self._start_background_worker(s)
@@ -584,6 +627,71 @@ class OcrService:
                     self._bg_status = f"Preparing page {page + 1}…"
                 except (BrokenPipeError, EOFError, OSError) as exc:
                     task["fatal_error"] = str(exc)
+
+    def _paddle_profile(self, language, background):
+        old = Path(self.backend.heshbil_data_dir) / "ocr" / "paddlex_cache"
+        return P.profile(language, self.paddle_cache_dir, background, (old,))
+
+    def _paddle_page(self, owner, book, page, background):
+        language, stop = owner["language"], owner["stop"]
+        config = self._paddle_profile(language, background)
+
+        def ready():
+            with self._lock:
+                if stop.is_set():
+                    raise P.Cancelled()
+                if background:
+                    owner["ready"] = True
+                    self._paddle.priority(stop, idle=owner.get("idle", False))
+                    self._bg_status = f"Preparing page {page + 1}…"
+                else:
+                    self._job_progress(owner, {"phase": "recognizing_page", "page": page})
+
+        key = (book.book_id, tuple(book.signature))
+        result = self._paddle.recognize(config, book.path, page, key, stop, ready)
+        if stop.is_set():
+            raise P.Cancelled()
+        if config != self._paddle_profile(language, background):
+            raise OCRError("PaddleOCR model files changed during recognition. Run OCR again.")
+        if not _signature_matches(book.signature, L.pdf_signature(book.path)):
+            raise OCRError("The PDF changed during recognition. Reopen the book.")
+        return result
+
+    def _start_paddle_background(self, s, book, page):
+        key = (s["engine"], s["language"], s["tesseract_cmd"])
+        if self._bg_unavailable == key:
+            return
+        task = dict(stop=threading.Event(), book_id=book.book_id, engine="paddle",
+                    language=s["language"], ready=False, busy_page=page)
+        self._bg_task = task
+        self._bg_error = ""
+        self._bg_status = "Starting the OCR engine…"
+
+        def run():
+            try:
+                reason = self.check_engine("paddle", task["language"])
+                if reason:
+                    raise OCRError(reason)
+                result = self._paddle_page(task, book, page, True)
+                with self._lock:
+                    if self._bg_task is task and self._book is book and not task["stop"].is_set():
+                        self._on_background_result(task, result)
+            except P.Cancelled:
+                pass
+            except Exception as exc:
+                with self._lock:
+                    if self._bg_task is task:
+                        self._bg_error = friendly_error(exc)
+                        self._bg_status = "OCR stopped"
+                        self._bg_attempted.add(page)
+                        if not task["ready"]:
+                            self._bg_unavailable = key
+            finally:
+                with self._lock:
+                    if self._bg_task is task:
+                        self._bg_task = None
+
+        threading.Thread(target=run, daemon=True, name="Heshmat-Paddle-background").start()
 
     def _start_background_worker(self, s: dict[str, Any]) -> dict | None:
         book = self._book
@@ -613,6 +721,11 @@ class OcrService:
     def _stop_background(self, force: bool) -> None:
         task = self._bg_task
         if task is None:
+            self._bg_status = ""
+            return
+        if "stop" in task:
+            task["stop"].set()
+            self._bg_task = None
             self._bg_status = ""
             return
         process, connection = task.get("process"), task.get("connection")
@@ -750,6 +863,8 @@ class OcrService:
             return {"ok": False, "error": "Unknown OCR scope."}
         with self._lock:
             book = self._book
+            if self._closed or self._resetting:
+                return {"ok": False, "error": "OCR is shutting down or resetting."}
             if book is None:
                 return {"ok": False, "error": "Open a PDF book first, then run OCR."}
             if self._job_state() in ACTIVE_JOB_STATES:
@@ -760,7 +875,7 @@ class OcrService:
             job = {"state": "checking", "scope": scope, "engine": s["engine"], "language": s["language"],
                    "completed": 0, "total": 0, "recognized": 0, "page": None, "message": "Checking the OCR engine…",
                    "summary": "", "errors": 0, "started": time.time(), "cancel_event": None,
-                   "cancel_requested_at": None, "book_id": book.book_id}
+                   "cancel_requested_at": None, "book_id": book.book_id, "stop": threading.Event()}
             self._job = job
         threading.Thread(target=self._run_job, args=(job, s, current), daemon=True, name="Heshmat-OCR-job").start()
         return {"ok": True, "job": self.job_status()}
@@ -778,6 +893,8 @@ class OcrService:
         task = None
         try:
             reason = self.check_engine(engine, language, force=True)
+            if job["stop"].is_set():
+                raise P.Cancelled()
             if reason:
                 raise OCRError(reason)
             book = self._book
@@ -787,18 +904,17 @@ class OcrService:
                 pages = [min(max(0, current_page), book.page_count - 1)]
             else:
                 pages = self._select_pages(job, book, engine, language, include_existing=(job["scope"] == "all"))
-                if job["state"] == "cancelling":
-                    job.update(state="cancelled", message="OCR cancelled.", summary="OCR cancelled.")
-                    self._finish_job(job)
-                    return
+            if job["stop"].is_set():
+                raise P.Cancelled()
             if not pages:
                 job.update(state="done", message="Every page already has sufficient text for this OCR engine and language.",
                            summary="Nothing to do.")
                 self._finish_job(job)
                 return
-            job.update(state="loading_model" if engine == "paddle" else "running", total=len(pages),
-                       message=("Loading PaddleOCR models… the first use may download files." if engine == "paddle"
-                                else f"Recognizing page {pages[0] + 1}…"))
+            if engine == "paddle":
+                self._run_paddle_pages(job, book, pages)
+                return
+            job.update(state="running", total=len(pages), message=f"Recognizing page {pages[0] + 1}…")
             task = W.start_cancellable_process(
                 W.pdf_ocr_process_worker,
                 args=(book.path, list(pages), language, engine, find_tesseract(s["tesseract_cmd"] or None) or "",
@@ -806,6 +922,8 @@ class OcrService:
                 name="Heshmat-PDF-OCR")
             job["cancel_event"] = task["cancel_event"]
             self._poll_job_process(job, task, engine, language)
+        except P.Cancelled:
+            self._summarize(job, [], [], True, "")
         except Exception as exc:
             job.update(state="error", message=friendly_error(exc), summary="OCR failed. No new OCR text was saved.")
             self._finish_job(job)
@@ -815,6 +933,31 @@ class OcrService:
                 except Exception:
                     pass
 
+    def _run_paddle_pages(self, job, book, pages):
+        job.update(state="loading_model", total=len(pages), message="Preparing PaddleOCR…")
+        errors, diagnostics, fatal = [], [], ""
+        try:
+            for page in pages:
+                result = self._paddle_page(job, book, page, False)
+                diagnostic, error = result["diagnostic"], result["error"]
+                with self._lock:
+                    if self._job is not job or self._book is not book or job["stop"].is_set():
+                        raise P.Cancelled()
+                    if self._apply_page_result(page, result["text"], diagnostic, error,
+                                               "paddle", job["language"], background=False,
+                                               edits_before=job["started"]):
+                        job["recognized"] += 1
+                    job["completed"] += 1
+                if error:
+                    errors.append((page, error))
+                if diagnostic:
+                    diagnostics.append({"status": diagnostic.get("status")})
+        except P.Cancelled:
+            pass
+        except Exception as exc:
+            fatal = friendly_error(exc) or type(exc).__name__
+        self._summarize(job, diagnostics, errors, job["stop"].is_set(), fatal)
+
     def _select_pages(self, job: dict, book: _BookText, engine: str, language: str,
                       include_existing: bool) -> list[int]:
         """Find pages with no text, sparse or damaged text, or text from another engine/language."""
@@ -822,11 +965,13 @@ class OcrService:
         page_items = []
         batch = 25
         for start in range(0, book.page_count, batch):
-            if job["state"] == "cancelling":
+            if job["stop"].is_set():
                 return []
             wanted = [p for p in range(start, min(book.page_count, start + batch)) if p not in book.texts]
             native = self._extract_native([p for p in wanted if p not in self._native])
             with self._lock:
+                if self._book is not book or job["stop"].is_set():
+                    return []
                 self._native.update(native)
             for p in range(start, min(book.page_count, start + batch)):
                 text = book.texts.get(p)
@@ -856,7 +1001,8 @@ class OcrService:
                         self._job_progress(job, payload)
                     elif kind == "page_result":
                         with self._lock:
-                            if self._book is not None and self._book.book_id == job["book_id"]:
+                            if (self._job is job and not job["stop"].is_set()
+                                    and self._book is not None and self._book.book_id == job["book_id"]):
                                 if self._apply_page_result(payload["page"], payload.get("text", ""),
                                                            payload.get("diagnostic"), payload.get("error", ""),
                                                            engine, language, background=False,
@@ -900,6 +1046,10 @@ class OcrService:
             pass
         cancelled = job["cancel_requested_at"] is not None or bool(final and final.get("cancelled"))
         fatal = (final or {}).get("fatal_error") or ("" if final else f"OCR worker stopped unexpectedly (exit code {process.exitcode}).")
+        self._summarize(job, diagnostics, errors, cancelled, fatal)
+
+    def _summarize(self, job, diagnostics, errors, cancelled, fatal):
+        engine = job["engine"]
         if cancelled:
             fatal = ""
         recognized = job["recognized"]
@@ -924,11 +1074,11 @@ class OcrService:
         phase = payload.get("phase", "recognizing")
         job["completed"] = int(payload.get("completed", job["completed"]))
         job["total"] = int(payload.get("total", job["total"]))
-        if job["state"] not in ("cancelling",):
+        if job["state"] != "cancelling":
             job["state"] = "loading_model" if phase == "loading_model" else "running"
         page = payload.get("page")
         if phase == "loading_model":
-            job["message"] = "Loading PaddleOCR models… the first use may download files; this can take a few minutes."
+            job["message"] = "Loading local PaddleOCR models…"
         elif phase == "recognizing_page":
             job["page"] = int(page) + 1
             job["message"] = f"Recognizing page {int(page) + 1}…"
@@ -943,6 +1093,7 @@ class OcrService:
     def _cancel_job_locked(self) -> None:
         job = self._job
         if job and job["state"] in ACTIVE_JOB_STATES and job["cancel_requested_at"] is None:
+            job["stop"].set()
             job["cancel_requested_at"] = time.monotonic()
             job["state"] = "cancelling"
             job["message"] = "Cancelling… completed pages are kept."
@@ -991,6 +1142,9 @@ class OcrService:
                 self.edits.remove(book.book_id, book.signature, page)
             except OSError as exc:
                 return {"ok": False, "error": f"Could not remove your edited text: {exc}"}
+            if self._bg_task and self._bg_task.get("busy_page") == page:
+                self._stop_background(force=True)
+            self._remember_layout(page, None)
             book.texts[page] = native
             book.tags[str(page)] = L.NATIVE_MANUAL_SOURCE_TAG
             self._native[page] = native
@@ -1040,14 +1194,25 @@ class OcrService:
                     "edited_count": len(corrected)}
 
     def reset_paddle_models(self) -> dict[str, Any]:
-        try:
+        with self._lock:
+            if self.is_busy() or self._resetting or self._closed:
+                return {"ok": False, "error": "Wait for OCR to finish before resetting models."}
+            self._resetting = True
             self._stop_background(force=True)
+        try:
+            self._paddle.release()
             removed = reset_paddlex_ocr_cache(self.paddle_cache_dir)
             repaired = [] if removed else repair_incomplete_paddlex_cache(self.paddle_cache_dir)
-            self._engine_checks.clear()
+            with self._lock:
+                self._engine_checks.clear()
+                self._bg_unavailable = None
+                self._bg_attempted.clear()
             return {"ok": True, "removed": list(removed or []), "repaired": list(repaired or [])}
         except Exception as exc:
             return {"ok": False, "error": f"Could not reset the PaddleOCR model cache: {exc}"}
+        finally:
+            with self._lock:
+                self._resetting = False
 
     def diagnostics_folder(self) -> Path:
         self.diagnostics_dir.mkdir(parents=True, exist_ok=True)
@@ -1055,8 +1220,10 @@ class OcrService:
 
     def shutdown(self) -> None:
         with self._lock:
+            self._closed = True
             self._cancel_job_locked()
             self._stop_background(force=True)
+        self._paddle.shutdown()
 
 
 # ======================================================================

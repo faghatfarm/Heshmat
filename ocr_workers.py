@@ -29,6 +29,29 @@ def _send_worker_message(connection, kind, payload):
         return False
 
 
+def paddle_page(page, page_number, pipeline, language, paddle_cache_dir):
+    """Identical rendering and recognition for one-shot, background and reused models."""
+    import pymupdf as fitz
+    from paddle_ocr_engine import recognize_image_png_detailed
+
+    rect = page.rect
+    scale = 240.0 / 72.0
+    longest = max(float(rect.width), float(rect.height), 1.0)
+    if longest * scale > 3200:
+        scale = 3200.0 / longest
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
+                          colorspace=fitz.csRGB, alpha=False, annots=False)
+    page_png = pix.tobytes("png")
+    text, diagnostic = recognize_image_png_detailed(
+        page_png, pipeline, language,
+        diagnostics_dir=str(Path(paddle_cache_dir).parent / "paddle_diagnostics"),
+        page_number=page_number + 1,
+    )
+    if diagnostic is not None:
+        diagnostic["page_points"] = [float(rect.width), float(rect.height)]
+    return text, diagnostic
+
+
 def pdf_ocr_process_worker(path, page_numbers, language, engine, tesseract_cmd,
                            tessdata_dir, paddle_cache_dir, connection, cancel_event):
     """Run the selected OCR backend in a child process with an isolated PDF handle."""
@@ -47,7 +70,7 @@ def pdf_ocr_process_worker(path, page_numbers, language, engine, tesseract_cmd,
                     "phase": "loading_model", "completed": 0,
                     "total": len(page_numbers), "recognized": 0, "page": 0,
                 })
-                from paddle_ocr_engine import create_paddle_ocr, recognize_image_png_detailed
+                from paddle_ocr_engine import create_paddle_ocr
                 paddle_pipeline = create_paddle_ocr(language, paddle_cache_dir, cpu_threads=max(1, min(4, os.cpu_count() or 4)))
         elif engine != "tesseract":
             raise OCRError(f"Unknown OCR engine: {engine}")
@@ -68,24 +91,9 @@ def pdf_ocr_process_worker(path, page_numbers, language, engine, tesseract_cmd,
                 try:
                     page = doc.load_page(int(page_number))
                     if engine == "paddle":
-                        # Fast profile: 240 DPI and a 3200px edge cap reduce PNG
-                        # rendering/encoding cost. Paddle's detector then downsizes
-                        # to 1024px (one pass for normal pages).
-                        rect = page.rect
-                        scale = 240.0 / 72.0
-                        longest = max(float(rect.width), float(rect.height), 1.0)
-                        if longest * scale > 3200:
-                            scale = 3200.0 / longest
-                        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
-                                              colorspace=fitz.csRGB, alpha=False, annots=False)
-                        page_png = pix.tobytes("png")
-                        page_text, page_diagnostic = recognize_image_png_detailed(
-                            page_png, paddle_pipeline, language,
-                            diagnostics_dir=str(Path(paddle_cache_dir).parent / "paddle_diagnostics"),
-                            page_number=int(page_number) + 1,
-                        )
+                        page_text, page_diagnostic = paddle_page(
+                            page, page_number, paddle_pipeline, language, paddle_cache_dir)
                         if page_diagnostic is not None:
-                            page_diagnostic["page_points"] = [float(rect.width), float(rect.height)]
                             page_diagnostics.append(page_diagnostic)
                     else:
                         page_text = recognize_pdf_page(page, language, tesseract_cmd,
@@ -154,7 +162,7 @@ def pdf_ocr_background_worker(path, engine, language, tesseract_cmd,
         pipeline = None
         started = time.monotonic()
         if engine == "paddle":
-            from paddle_ocr_engine import create_paddle_ocr, recognize_image_png_detailed
+            from paddle_ocr_engine import create_paddle_ocr
             pipeline = create_paddle_ocr(
                 language, paddle_cache_dir, cpu_threads=AUTO_OCR_CPU_THREADS
             )
@@ -190,21 +198,8 @@ def pdf_ocr_background_worker(path, engine, language, tesseract_cmd,
                     raise OCRError(f"PDF page {page_number + 1} is outside the document.")
                 page = doc.load_page(page_number)
                 if engine == "paddle":
-                    rect = page.rect
-                    scale = 240.0 / 72.0
-                    longest = max(float(rect.width), float(rect.height), 1.0)
-                    if longest * scale > 3200:
-                        scale = 3200.0 / longest
-                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
-                                          colorspace=fitz.csRGB, alpha=False, annots=False)
-                    page_png = pix.tobytes("png")
-                    text, diagnostic = recognize_image_png_detailed(
-                        page_png, pipeline, language,
-                        diagnostics_dir=str(Path(paddle_cache_dir).parent / "paddle_diagnostics"),
-                        page_number=page_number + 1,
-                    )
-                    if diagnostic is not None:
-                        diagnostic["page_points"] = [float(rect.width), float(rect.height)]
+                    text, diagnostic = paddle_page(
+                        page, page_number, pipeline, language, paddle_cache_dir)
                 else:
                     text = recognize_pdf_page(page, language, tesseract_cmd, tessdata_dir, dpi=300)
             except Exception as exc:
