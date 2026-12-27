@@ -235,13 +235,16 @@ class OcrService:
             self._bg_attempted.clear()
             self._bg_status = self._bg_error = ""
             if not book:
+                self._paddle.retire_idle()
                 return
             path = Path(str(book.get("path") or ""))
             if path.suffix.lower() != ".pdf" or not path.is_file():
+                self._paddle.retire_idle()
                 return
             try:
                 signature = L.pdf_signature(path)
             except OSError:
+                self._paddle.retire_idle()
                 return
             page_count = int(self.backend._pdf_service.page_count or book.get("page_count") or 0)
             state = _BookText(book.get("id", ""), str(path), book.get("title", ""), signature, page_count)

@@ -1,13 +1,15 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Heshmat - OCR-02A Diagnostics
+title Heshmat - OCR-03 Diagnostics
 pushd "%~dp0" || exit /b 2
-echo Heshmat OCR-02A  -  local benchmark and regression checks
+echo Heshmat OCR-03  -  local benchmark and regression checks
 echo This may take several minutes. Only installed OCR models will be used.
 echo.
 if not exist "ocr01\run.py" goto missing
 if not exist "ocr01\fixtures.py" goto partial
 if not exist "ocr01\probe.py" goto partial
+if not exist "ocr01\startup.py" goto partial
+if not exist "ocr01\test_ocr03.py" goto partial
 if not exist "ocr01\resources.py" goto partial
 if not exist "ocr01\persistence.py" goto missing
 if not exist "paddle_worker.py" goto missing
@@ -51,7 +53,7 @@ goto done
 
 :missing
 echo The extracted files are not beside Heshmat main.py.
-echo Copy the contents of Heshmat_OCR_02A into the folder containing main.py.
+echo Copy the contents of Heshmat_OCR_03 into the folder containing main.py.
 set "HSM_RESULT=2"
 goto done
 

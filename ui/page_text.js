@@ -47,6 +47,7 @@ function setEditing(on){
 }
 function paintButtons(){
   const ready=!!cur&&!busy;
+  $('ptFind').disabled=!ready;
   $('ptPrev').disabled=!ready||cur.page<=0;
   $('ptNext').disabled=!ready||cur.page>=cur.page_count-1;
   $('ptEdit').disabled=$('ptSave').disabled=$('ptCopy').disabled=!ready;
@@ -54,7 +55,7 @@ function paintButtons(){
   $('ptOriginal').title=cur&&cur.edited?'Remove your changes to this page':'This page shows its original text';
   $('ptMagnifier').disabled=$('ptEnlarge').disabled=!cur;
 }
-function discardDraft(){setEditing(false);if(cur)area.value=cur.text;setDirection()}
+function discardDraft(){closeFind(false);setEditing(false);if(cur)area.value=cur.text;setDirection()}
 function cancelEdit(){discardDraft();hideBanner();afterDraft()}
 /* Run an action that would leave this page, asking first if typing would be lost. */
 function guard(action){
@@ -71,6 +72,7 @@ function askAboutDraft(text){banner(text,'Save',()=>save(false),'Discard changes
 
 /* ---------- loading a page ---------- */
 function showEmpty(message){
+  closeFind(false);
   loadSeq++;renderSeq++;cur=null;pageSize=null;rendered=wanted={key:'',width:0};
   setEditing(false);area.value='';area.placeholder=message;
   image.removeAttribute('src');
@@ -87,6 +89,7 @@ async function load(bookId,page){
       showEmpty(r.error||'Could not load this page.');return;
     }
     const samePage=!!cur&&cur.book_id===r.book_id&&cur.page===r.page;
+    closeFind(false);
     cur=r;warnedDigest='';
     const scroll=area.scrollTop;
     area.value=r.text;area.placeholder='No readable text on this page. Use OCR This Page in Reading, or press the Edit button and type it.';
@@ -295,6 +298,7 @@ $('ptCopy').addEventListener('click',copyAll);
 $('ptClose').addEventListener('click',()=>guard(closeWindow));
 area.addEventListener('input',()=>{setDirection();syncDirty()});
 function setEnlarged(on){
+  if(on)closeFind(false);
   enlarged=!!on;
   $('ptMain').classList.toggle('page-only',enlarged);
   $('ptEnlarge').setAttribute('aria-pressed',String(enlarged));
@@ -304,7 +308,116 @@ function setEnlarged(on){
 $('ptEnlarge').addEventListener('click',()=>setEnlarged(!enlarged));
 $('ptMagnifier').addEventListener('click',()=>setMagnifier(!magnifier));
 document.querySelectorAll('[data-zoom]').forEach(b=>b.addEventListener('click',()=>setLevel(Number(b.dataset.zoom))));
+/* Search the displayed draft. Native selection and undo belong to the textarea. */
+const search=$('ptSearch'),query=$('ptQuery'),mirror=$('ptMatches');
+let hits=[],active=-1,originalFocus=null;
+function syncMirror(){
+  if(mirror.hidden)return;
+  mirror.scrollTop=area.scrollTop;
+  mirror.scrollLeft=area.scrollLeft;
+}
+function fitMirror(){
+  if(mirror.hidden)return;
+  const css=getComputedStyle(area);
+  mirror.dir=area.dir;
+  // clientLeft includes the vertical scrollbar in an RTL editor.
+  Object.assign(mirror.style,{
+    left:area.clientLeft+'px',top:area.clientTop+'px',
+    width:area.clientWidth+'px',height:area.clientHeight+'px',
+    padding:css.padding,font:css.font,lineHeight:css.lineHeight,
+    letterSpacing:css.letterSpacing,tabSize:css.tabSize,textAlign:css.textAlign
+  });
+  syncMirror();
+}
+function selectHit(index,reveal=true){
+  if(active>=0)hits[active].classList.remove('current');
+  active=hits.length?(index+hits.length)%hits.length:-1;
+  $('ptHits').textContent=query.value?(active+1)+' / '+hits.length:'';
+  $('ptUp').disabled=$('ptDown').disabled=active<0;
+  if(active<0)return;
+  const mark=hits[active];
+  mark.classList.add('current');
+  if(!reveal)return;
+  const box=mark.getBoundingClientRect(),pane=mirror.getBoundingClientRect();
+  if(box.top<pane.top||box.bottom>pane.bottom){
+    area.scrollTop+=box.top-pane.top-area.clientHeight*.35;
+    syncMirror();
+  }
+}
+function refreshFind(reveal=true){
+  if(search.hidden)return;
+  const value=area.value,term=query.value;
+  hits=[];active=-1;
+  const content=document.createDocumentFragment();
+  if(term){
+    // Both substitutions preserve UTF-16 offsets. Never inject page HTML.
+    const folded=s=>s.replace(/ي/g,'ی').replace(/ك/g,'ک');
+    const literal=folded(term).replace(/[.*+?^{}$()|[\]\\]/g,'\\$&');
+    let start=0;
+    for(const match of folded(value).matchAll(new RegExp(literal,'giu'))){
+      content.append(value.slice(start,match.index));
+      const mark=document.createElement('mark');
+      start=match.index+match[0].length;
+      mark.textContent=value.slice(match.index,start);
+      content.append(mark);
+      hits.push(mark);
+    }
+    content.append(value.slice(start),'\u200b');
+  }
+  mirror.replaceChildren(content);
+  mirror.hidden=!hits.length;
+  fitMirror();
+  selectHit(0,reveal);
+}
+function openFind(){
+  if(!cur||busy)return;
+  if(enlarged)setEnlarged(false);
+  if(search.hidden){
+    originalFocus=editing?area:document.activeElement;
+    const selection=area.value.slice(area.selectionStart,area.selectionEnd);
+    if(selection&&!selection.includes('\n'))query.value=selection;
+    search.hidden=false;
+    $('ptFind').setAttribute('aria-expanded','true');
+    refreshFind();
+  }
+  query.focus();query.select();
+}
+function detachQueryUndo(){
+  // Chromium keeps a document-wide undo stack. Detaching only the search
+  // field discards its typing transactions, leaving editor undo/redo intact.
+  query.remove();search.prepend(query);
+}
+function closeFind(restore=true){
+  if(!restore)query.value='';
+  if(search.hidden)return;
+  search.hidden=mirror.hidden=true;
+  detachQueryUndo();
+  $('ptFind').setAttribute('aria-expanded','false');
+  mirror.replaceChildren();hits=[];active=-1;
+  if(restore)(editing?area:originalFocus)?.focus({preventScroll:true});
+  originalFocus=null;
+}
+$('ptFind').onclick=()=>search.hidden?openFind():closeFind();
+$('ptDismiss').onclick=()=>closeFind();
+$('ptUp').onclick=()=>selectHit(active-1);
+$('ptDown').onclick=()=>selectHit(active+1);
+query.addEventListener('input',()=>refreshFind());
+area.addEventListener('scroll',syncMirror);
+area.addEventListener('focus',()=>{if(!search.hidden)detachQueryUndo()});
+area.addEventListener('input',()=>refreshFind(false));
+new ResizeObserver(fitMirror).observe(area);
 document.addEventListener('keydown',e=>{
+  if(e.isComposing)return;
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.code==='KeyF'){
+    e.preventDefault();openFind();return;
+  }
+  if(!search.hidden){
+    if(e.key==='Escape'){e.preventDefault();closeFind();return}
+    if((e.target===query&&e.key==='Enter')||e.key==='F3'){
+      e.preventDefault();selectHit(active+(e.shiftKey?-1:1));return;
+    }
+  }
+
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();save(false);return}
   if(e.key!=='Escape')return;
   if(!$('ptBanner').hidden){hideBanner();if(editing)area.focus()}

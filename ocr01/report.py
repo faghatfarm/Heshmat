@@ -42,6 +42,17 @@ class Report:
         self.line("\n" + message)
         self.save()
 
+    def bar(self, label, completed, total):
+        if total:
+            ticks = 16 * completed // total
+            print(f"    [{'#'*ticks}{'-'*(16-ticks)}] {completed}/{total} done  |  {label}", flush=True)
+
+    def heartbeat(self, label, started):
+        now = time.perf_counter()
+        if now - max(started, getattr(self, "_last", 0)) >= 8:
+            print(f"    {label}  |  {now-started:.0f} s elapsed", flush=True)
+            self._last = now
+
     def add(self, status, kind, name, reason=""):
         self.results.append((status, kind, clean(name), clean(reason).strip().replace("\n", " ")[:480]))
 
@@ -60,7 +71,7 @@ class Report:
             state = "PARTIAL - review untested items"
         else:
             state = "COMPLETED"
-        rows = ["HESHMAT    /    OCR-02A    /    OCR-01 diagnostics and worker reuse",
+        rows = ["HESHMAT    /    OCR-03    /    Diagnostics, accuracy and worker reuse",
                 "="*78, state, "    ".join(f"{k} {counts[k]}" for k in ("PASS", "FAIL", "ERROR", "SKIP")) +
                 f"    wall {time.perf_counter()-self.started:.1f} s",
                 "Only generated PDF pages. No user books, screenshots, voice calls or downloads of models.",
@@ -75,6 +86,10 @@ class Report:
             "Windows OCR-01 reference 2026-12-16   90 PASS   8 FAIL   0 ERROR   0 SKIP.",
             "Reference Paddle/eng (ms)   init 6348.2   batch cold 18940.7   warm 12386.6",
             "                          current 19571.3   background cold 21006.4   warm 14507.6.",
+            "Windows OCR-02B reference 2026-12-27   161 PASS   7 FAIL   0 ERROR   0 SKIP.",
+            "Paddle/eng (ms) first batch init 45206, current init 6115, current cold 13980, warm 6492.",
+            "02B labels identify recovery measurements. 02A labels identify the service reuse series.",
+            "Startup samples show Python locations, not proof of a particular OS or disk bottleneck.",
             "Original checks remain enabled. Totals include the new worker and geometry checks.",
             "SPAWN + MOCK OCR = real worker lifecycle with fake predictions. REAL OCR 02A uses Paddle.",
             "02A repeats are separate service requests. Background switches to its own CPU profile.",
@@ -104,9 +119,15 @@ class Report:
 
 class Results(unittest.TestResult):
     """Preserve the distinction between an assertion, an error and a skip."""
-    def __init__(self, report, default_kind="FIXTURE"):
+    def __init__(self, report, default_kind="FIXTURE", *, group="", total=0):
         super().__init__()
         self.report, self.default = report, default_kind
+        self.group, self.total = group, total
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        if self.total and (self.testsRun == self.total or self.testsRun % 4 == 0):
+            self.report.bar(self.group, self.testsRun, self.total)
 
     def record(self, test, status, reason=""):
         self.report.add(status, getattr(test, "kind", self.default),

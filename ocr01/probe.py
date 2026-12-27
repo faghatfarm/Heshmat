@@ -26,6 +26,14 @@ def offline_paddle(engine, language, cache):
         return options
     local_options(language)
     engine.paddle_model_kwargs = local_options
+    if hasattr(engine, "create_paddle_ocr"):
+        from ocr01.startup import Startup
+        factory = engine.create_paddle_ocr
+        @wraps(factory)
+        def timed_factory(*args, **kwargs):
+            with Startup(cache) as timing:
+                return factory(*args, **kwargs, startup_step=timing.step)
+        engine.create_paddle_ocr = timed_factory
 
 
 class Timings:
@@ -103,6 +111,7 @@ class Timings:
             self.preprocess = str(result[1].get("status", "unknown")).split(":")[0]
         if config["engine"] == "tesseract":
             self.observe(tess, "render_page_png", "render+PNG")
+            self.observe(tess, "_print_rows", "ink rows")
             self.observe(tess, "_enhance_png_for_ocr", "enhance")
             self.observe(tess, "remove_horizontal_underlines_png", "underline", note_preprocessing)
             self.observe_bands(tess)

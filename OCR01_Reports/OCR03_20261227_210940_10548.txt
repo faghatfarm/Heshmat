@@ -1,0 +1,598 @@
+﻿HESHMAT    /    OCR-03    /    Diagnostics, accuracy and worker reuse
+==============================================================================
+CHECKS FAILED - review findings
+PASS 179    FAIL 1    ERROR 0    SKIP 0    wall 338.7 s
+Only generated PDF pages. No user books, screenshots, voice calls or downloads of models.
+
+BENCHMARK SUMMARY   /   real OCR only
+------------------------------------------------------------------------------
+tesseract/eng manual batch [body] | cold 2196.1 ms (page 1757.5) | warm median 1429.9 ms (n=2)
+tesseract/eng [body] | cache disk reopen median 1.000 ms (n=5) | existing service median 0.0983 ms (n=100)
+tesseract/eng background [body] | cold 2157.1 ms (page 1642.7) | warm median 1398.3 ms (n=1)
+tesseract/eng current page | request to completion incl. startup + save 2257.9 ms
+tesseract/fas manual batch [persian] | cold 4464.1 ms (page 4055.8) | warm median 3799.5 ms (n=2)
+tesseract/fas [persian] | cache disk reopen median 1.006 ms (n=5) | existing service median 0.1012 ms (n=100)
+OCR-02B paddle/eng manual batch | 9 requests | 3 recovery calls | 5 tiles | 3 verified gaps | primary 48928.0 ms | recovery 20862.7 ms (totals)
+paddle/eng manual batch [body] | cold 42154.5 ms (page 6039.1) | warm median 5802.6 ms (n=2)
+paddle/eng [body] | cache disk reopen median 1.659 ms (n=5) | existing service median 0.1202 ms (n=100)
+OCR-02B paddle/eng background | 2 requests | 0 recovery calls | 0 tiles | 2 verified gaps | primary 14623.2 ms | recovery 0.0 ms (totals)
+paddle/eng background [body] | cold 14567.4 ms (page 7537.2) | warm median 7583.0 ms (n=1)
+paddle/eng current page | request to completion incl. startup + save 12730.4 ms
+Paddle/eng 02A current | cold 12730.4 ms (model 6159.0) | repeat median 6481.0 ms (n=3) | 1 loads, 9 reuses
+Paddle/eng 02A idle RSS | cold 427.8 MiB | same-page repeats 432.2, 432.6, 458.6 MiB | first warm to last +26.4 MiB
+Paddle/eng 02A idle CPU 0.0% of one core over 2 s | RSS 458.6 MiB
+Paddle/eng 02A background | switch + cold 14571.1 ms (model 6254.2) | warm 7597.8 ms | total loads 2, reuses 10
+Paddle/eng 02A shutdown 478.1 ms | live 0 | forced exits 0 | retries 0
+
+FINDINGS AND COVERAGE GAPS
+------------------------------------------------------------------------------
+FAIL  [REAL OCR] tesseract/fas persian text  |  CER 4.14%  WER 17.24%
+
+HOW TO READ THIS REPORT
+------------------------------------------------------------------------------
+Windows OCR-01 reference 2026-12-16   90 PASS   8 FAIL   0 ERROR   0 SKIP.
+Reference Paddle/eng (ms)   init 6348.2   batch cold 18940.7   warm 12386.6
+                          current 19571.3   background cold 21006.4   warm 14507.6.
+Windows OCR-02B reference 2026-12-27   161 PASS   7 FAIL   0 ERROR   0 SKIP.
+Paddle/eng (ms) first batch init 45206, current init 6115, current cold 13980, warm 6492.
+02B labels identify recovery measurements. 02A labels identify the service reuse series.
+Startup samples show Python locations, not proof of a particular OS or disk bottleneck.
+Original checks remain enabled. Totals include the new worker and geometry checks.
+SPAWN + MOCK OCR = real worker lifecycle with fake predictions. REAL OCR 02A uses Paddle.
+02A repeats are separate service requests. Background switches to its own CPU profile.
+Idle RSS sampled 250 ms after work. Growth is descriptive, not a long-term leak verdict.
+REAL OCR = installed engines on raster-only PDFs. REAL PDF / LOGIC = actual product code.
+FIXTURE = supplied OCR text, boxes or metadata. MOCK = replaced engine or audio output.
+FAIL = unmet expectation, including existing defects. ERROR = test/engine could not finish.
+SKIP = unavailable prerequisite. Neither SKIP nor MOCK demonstrates real model accuracy.
+Cold = fresh spawned process to first page result. OS file caches are not flushed.
+Warm = same page, same live worker, full recognition again. Tesseract starts a new CLI per pass.
+Cache = actual local OCR store reads after save; never counted as a recognition pass.
+Wall timings overlap. Do not sum nested stages. Cold includes probe setup and import overhead.
+RSS = sampled resident memory. Tree sums simultaneous RSS, possibly including shared pages twice.
+CPU = user + kernel process time; 100% = one logical core. Peaks and child CPU are sampled
+at about 25 ms and can miss brief processes. Last child samples are lower-bound estimates.
+Near-zero cached timings are subject to clock resolution. Reported times exclude GUI latency.
+Accuracy uses explicit print masters, not previously observed OCR output. CER/WER use edit
+distance after whitespace normalization (case and punctuation retained). Blank must stay empty.
+No live audio, network TTS, speaker/device timing, WebView painting or GUI clicks are tested.
+
+MEASUREMENTS
+------------------------------------------------------------------------------
+Started 2026-12-27 21:09:40 +0330
+OS Windows 10 10.0.19045 / AMD64
+Python 3.12.10, 64-bit, environment project .venv
+CPU Intel(R) Core(TM) i7-4710HQ CPU @ 2.50GHz, physical cores 4, logical 8
+RAM 15.9 GiB total, 9.0 GiB available
+  PyMuPDF 2.2
+  Pillow 13.0.0
+  numpy 2.3.5
+  psutil 7.2.2
+  paddleocr 3.8.0
+  paddlepaddle 3.3.1
+  paddlex 3.8.0
+OpenCV 4.10.0
+OCR-03 on the Windows-validated OCR-02B baseline. Actual project source SHA256 prefixes (LF normalized):
+  ocr_engine  0006d24d8fb5
+  paddle_ocr_engine  0af332cadac5
+  paddle_worker  9316d4755fca
+  ocr_service  ff66717fa010
+  ocr_workers  7c71ee8ee23d
+  ocr_logic  8df6842a9417
+  pdf_text  7046a6f82399
+  smart_pause  9427013277b8
+  smart_pause_geometry  f263f24394d2
+  narrator  ec9b0fb2c21d
+  narrator_service  94f5545ed751
+  narrator_highlight  ac20a277fd06
+  page_text_service  6ce9511f3c49
+  page_edits  593b0300385f
+  backend  9027484cde86
+
+Regression tests    |    local logic, PDF, fixtures and simulated audio
+
+OCR-02A    |    real processes and PDF files, simulated Paddle model
+
+Installed engines    |    Heshmat setting/default paddle/eng
+Print masters at 216 dpi rasterized into image-only PDFs. Synthetic, no personal documents.
+Tesseract PSM calls include process launch, model, layout and recognition (no per-part CLI timer).
+Paddle prediction time includes temp file work; detector/recognizer process() times, if visible, nest inside.
+Recovery is after the first CLI pass or a Paddle tile batch. Stages are wall milliseconds.
+Tesseract eng model SHA256 prefix 8280aed0782f
+Tesseract fas model SHA256 prefix 99e420969b5d
+tesseract v5.4.0.20240606
+
+REAL OCR   tesseract/eng manual batch
+  process startup 277.3 ms
+  project imports + instrumentation 158.1 ms
+  startup to page begin 436.6 ms | CPU root 359.4 + descendants ~0.0 ms (~82.3% of one core) | peak RSS root 47.8, descendants 0.0, tree 47.8 MiB | 0 child PID(s), 15 samples
+  body [cold] 1757.5 ms | CPU root 531.2 + descendants ~1171.9 ms (~96.9% of one core) | peak RSS root 98.3, descendants 62.6, tree 123.5 MiB | 2 child PID(s), 57 samples
+    preprocess 425.0 ms | CLI incl. model load + detection + recognition 1188.1 ms | first 1188.1, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 143.2 | ink rows 212.7 | enhance 105.4 | underline 106.9
+    1 prediction calls (ms): PSM 3 1188.1
+  body [warm] 1471.2 ms | CPU root 250.0 + descendants ~1203.1 ms (~98.8% of one core) | peak RSS root 85.0, descendants 63.3, tree 136.8 MiB | 2 child PID(s), 45 samples
+    preprocess 160.3 ms | CLI incl. model load + detection + recognition 1216.6 ms | first 1216.6, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 93.6 | ink rows 9.0 | enhance 103.1 | underline 48.3
+    1 prediction calls (ms): PSM 3 1216.6
+  body [warm] 1388.7 ms | CPU root 250.0 + descendants ~1109.4 ms (~97.9% of one core) | peak RSS root 85.4, descendants 63.6, tree 137.2 MiB | 2 child PID(s), 44 samples
+    preprocess 168.6 ms | CLI incl. model load + detection + recognition 1136.3 ms | first 1136.3, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 83.1 | ink rows 9.7 | enhance 105.3 | underline 53.6
+    1 prediction calls (ms): PSM 3 1136.3
+  short [additional] 1436.9 ms | CPU root 437.5 + descendants ~1156.2 ms (~110.9% of one core) | peak RSS root 107.9, descendants 60.8, tree 136.5 MiB | 6 child PID(s), 45 samples
+    preprocess 144.2 ms | CLI incl. model load + detection + recognition 1210.1 ms | first 438.3, recovery 771.8 ms (2 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 82.1 | ink rows 10.3 | enhance 88.4 | underline 45.5
+    3 prediction calls (ms): PSM 3 438.3 | PSM 11 425.3 | PSM 6 346.6
+  blank [additional] 80.7 ms | CPU root 78.1 + descendants ~0.0 ms (~96.9% of one core) | peak RSS root 85.6, descendants 0.0, tree 85.6 MiB | 0 child PID(s), 3 samples
+    underline preprocessing: not observed
+    stages (ms): render+PNG 74.7 | ink rows 5.8
+    0 prediction calls (ms): 
+  columns [additional] 1438.5 ms | CPU root 453.1 + descendants ~1046.9 ms (~104.3% of one core) | peak RSS root 118.0, descendants 64.9, tree 145.8 MiB | 2 child PID(s), 46 samples
+    preprocess 244.1 ms | CLI incl. model load + detection + recognition 1076.2 ms | first 1076.2, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 117.6 | ink rows 11.7 | enhance 134.3 | underline 98.1
+    1 prediction calls (ms): PSM 3 1076.2
+  hyphens [additional] 2105.1 ms | CPU root 250.0 + descendants ~1765.6 ms (~95.7% of one core) | peak RSS root 99.2, descendants 59.7, tree 142.9 MiB | 6 child PID(s), 66 samples
+    preprocess 146.6 ms | CLI incl. model load + detection + recognition 1875.8 ms | first 580.3, recovery 1295.5 ms (2 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 82.4 | ink rows 8.2 | enhance 93.6 | underline 44.8
+    3 prediction calls (ms): PSM 3 580.3 | PSM 11 714.3 | PSM 6 581.2
+  underline [additional] 4621.4 ms | CPU root 609.4 + descendants ~3703.1 ms (~93.3% of one core) | peak RSS root 139.7, descendants 63.5, tree 149.8 MiB | 6 child PID(s), 142 samples
+    preprocess 763.0 ms | CLI incl. model load + detection + recognition 3767.3 ms | first 1232.0, recovery 2535.4 ms (2 retries)
+    underline preprocessing: underlines_removed
+    stages (ms): render+PNG 90.4 | ink rows 9.5 | enhance 110.9 | underline 642.7
+    3 prediction calls (ms): PSM 3 1232.0 | PSM 3 1270.9 | PSM 11 1264.5
+  dark [additional] 4925.7 ms | CPU root 468.8 + descendants ~4390.6 ms (~98.7% of one core) | peak RSS root 138.1, descendants 63.7, tree 152.3 MiB | 6 child PID(s), 154 samples
+    preprocess 358.3 ms | CLI incl. model load + detection + recognition 4468.6 ms | first 2036.9, recovery 2431.7 ms (2 retries)
+    underline preprocessing: underlines_removed
+    stages (ms): render+PNG 98.2 | ink rows 11.0 | enhance 104.2 | underline 243.1
+    3 prediction calls (ms): PSM 3 2036.9 | PSM 3 1193.0 | PSM 11 1238.7
+  tesseract/eng body: CER 0.00%  WER 0.00%
+  tesseract/eng short: CER 0.00%  WER 0.00%
+  tesseract/eng blank: expected zero characters, got 0
+  tesseract/eng columns: CER 0.00%  WER 0.00%
+  tesseract/eng hyphens: CER 0.00%  WER 0.00%
+  tesseract/eng underline: CER 0.00%  WER 0.00%
+  tesseract/eng dark: CER 0.00%  WER 0.00%
+
+tesseract/eng   CACHE / SMART PAUSE / HIGHLIGHT
+  merge + native lookup + layout/text save: 69.711 ms | CPU root 62.5 + descendants ~0.0 ms (~89.7% of one core) | peak RSS root 181.4, descendants 0.0, tree 181.4 MiB | 0 child PID(s), 3 samples
+  5 fresh service instances, attach + disk cache read: 13.573 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 181.4, descendants 0.0, tree 181.4 MiB | 0 child PID(s), 2 samples
+  100 existing service page_text lookups: 10.213 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 181.4, descendants 0.0, tree 181.4 MiB | 0 child PID(s), 2 samples
+  Smart Pause geometry + paragraph detection, first call: 1334.630 ms | CPU root 296.9 + descendants ~1203.1 ms (~112.4% of one core) | peak RSS root 187.6, descendants 63.4, tree 247.0 MiB | 2 child PID(s), 42 samples
+  Smart Pause geometry, repeated call: 0.820 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 183.6, descendants 0.0, tree 183.6 MiB | 0 child PID(s), 2 samples
+  raw OCR line breaks: 'One Million readers visit the town library every year.\nThey come early to find a quiet place near the windows.\nPeople bring their friends to share a good story.\nThe morning light makes every page easy to read.\n\nAfter lunch the children gather in the garden.\nSeveral families sit together under the old trees.\nEveryone listens as the teacher opens a new book.\nBefore sunset they walk home along the river.'
+  narration paragraph starts: ['One Million readers visit the town ', 'After lunch the children gather in ']
+  Smart Pause segment and cue construction: 1.237 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 183.6, descendants 0.0, tree 183.6 MiB | 0 child PID(s), 2 samples
+  speech cues (type, seconds after): [('paragraph', 0.4), ('paragraph', 0.0)]
+  Highlight positions incl. asynchronous TSV fallback: 1489.640 ms | CPU root 390.6 + descendants ~1375.0 ms (~118.5% of one core) | peak RSS root 190.1, descendants 63.9, tree 249.7 MiB | 4 child PID(s), 45 samples
+  word geometry: 71 words from ['tesseract']
+  HighlightTracker map first utterance (supplied word times): 0.914 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 185.9, descendants 0.0, tree 185.9 MiB | 0 child PID(s), 2 samples
+  Narrator integration (synthetic audio; includes highlight preparation): 1496.021 ms | CPU root 343.8 + descendants ~1234.4 ms (~105.5% of one core) | peak RSS root 191.9, descendants 63.4, tree 255.2 MiB | 4 child PID(s), 45 samples
+
+REAL OCR   tesseract/eng background
+  process startup 271.7 ms
+  project imports + instrumentation 186.4 ms
+  worker-reported engine setup 46.0 ms (Tesseract checks availability only)
+  startup to page begin 514.2 ms | CPU root 421.9 + descendants ~15.6 ms (~85.1% of one core) | peak RSS root 49.0, descendants 9.2, tree 58.3 MiB | 2 child PID(s), 18 samples
+  body [cold] 1642.7 ms | CPU root 484.4 + descendants ~1125.0 ms (~98.0% of one core) | peak RSS root 88.2, descendants 62.6, tree 123.3 MiB | 2 child PID(s), 53 samples
+    preprocess 388.3 ms | CLI incl. model load + detection + recognition 1160.2 ms | first 1160.2, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 92.9 | ink rows 175.6 | enhance 106.8 | underline 105.9
+    1 prediction calls (ms): PSM 3 1160.2
+  body [warm] 1398.3 ms | CPU root 343.8 + descendants ~1125.0 ms (~105.0% of one core) | peak RSS root 84.4, descendants 63.3, tree 136.2 MiB | 2 child PID(s), 45 samples
+    preprocess 155.9 ms | CLI incl. model load + detection + recognition 1157.6 ms | first 1157.6, recovery 0.0 ms (0 retries)
+    underline preprocessing: no_horizontal_underlines_found
+    stages (ms): render+PNG 84.0 | ink rows 8.8 | enhance 99.9 | underline 47.2
+    1 prediction calls (ms): PSM 3 1157.6
+  tesseract/eng background body: CER 0.00%  WER 0.00%
+
+tesseract/eng   SINGLE PAGE / Heshmat service
+  start_job to completion (root = controller, descendants = worker tree): 2257.944 ms | CPU root 296.9 + descendants ~2218.8 ms (~111.4% of one core) | peak RSS root 192.8, descendants 123.4, tree 314.0 MiB | 5 child PID(s), 71 samples
+
+REAL OCR   tesseract/fas manual batch
+  process startup 252.5 ms
+  project imports + instrumentation 154.6 ms
+  startup to page begin 408.2 ms | CPU root 265.6 + descendants ~0.0 ms (~65.1% of one core) | peak RSS root 47.8, descendants 0.0, tree 47.8 MiB | 0 child PID(s), 14 samples
+  persian [cold] 4055.8 ms | CPU root 593.8 + descendants ~3125.0 ms (~91.7% of one core) | peak RSS root 122.4, descendants 44.2, tree 122.4 MiB | 22 child PID(s), 128 samples
+    preprocess 524.1 ms | CLI incl. model load + detection + recognition 3430.4 ms | first 368.5, recovery 3061.9 ms (10 retries)
+    underline preprocessing: underlines_removed
+    stages (ms): render+PNG 83.8 | ink rows 180.2 | enhance 103.2 | underline 218.4 | band crop 22.3 | band recovery incl. OCR 808.9
+    11 prediction calls (ms): PSM 3 368.5 | PSM 3 355.3 | PSM 11 420.1 | PSM 11 417.5 | PSM 6 340.5 | PSM 11 409.1 | PSM 6 336.6 | PSM 11 339.0 | PSM 10 128.9 | PSM 11 172.2 | PSM 10 142.7
+  persian [warm] 3803.8 ms | CPU root 500.0 + descendants ~3328.1 ms (~100.6% of one core) | peak RSS root 127.3, descendants 44.3, tree 127.3 MiB | 22 child PID(s), 119 samples
+    preprocess 282.3 ms | CLI incl. model load + detection + recognition 3426.4 ms | first 361.3, recovery 3065.1 ms (10 retries)
+    underline preprocessing: underlines_removed
+    stages (ms): render+PNG 79.0 | ink rows 8.5 | enhance 94.2 | underline 158.6 | band crop 21.1 | band recovery incl. OCR 818.5
+    11 prediction calls (ms): PSM 3 361.3 | PSM 3 352.6 | PSM 11 417.4 | PSM 11 419.2 | PSM 6 339.8 | PSM 11 413.6 | PSM 6 328.5 | PSM 11 329.6 | PSM 10 127.0 | PSM 11 178.7 | PSM 10 158.7
+  persian [warm] 3795.3 ms | CPU root 406.2 + descendants ~3203.1 ms (~95.1% of one core) | peak RSS root 94.3, descendants 44.3, tree 119.5 MiB | 22 child PID(s), 120 samples
+    preprocess 277.6 ms | CLI incl. model load + detection + recognition 3423.1 ms | first 366.6, recovery 3056.5 ms (10 retries)
+    underline preprocessing: underlines_removed
+    stages (ms): render+PNG 77.8 | ink rows 9.0 | enhance 93.6 | underline 154.3 | band crop 20.8 | band recovery incl. OCR 802.1
+    11 prediction calls (ms): PSM 3 366.6 | PSM 3 356.2 | PSM 11 419.5 | PSM 11 418.5 | PSM 6 340.6 | PSM 11 412.7 | PSM 6 331.6 | PSM 11 328.7 | PSM 10 131.7 | PSM 11 171.7 | PSM 10 145.3
+  tesseract/fas persian: CER 4.14%  WER 17.24%
+    expected: 'امروز برای خواندن کتاب به کتابخانه رفتم. کنار پنجره نشستم و چند صفحه خواندم. دوستم یک داستان تازه برای من آورد. بعد از ظهر با هم به خانه برگشتیم.'
+    observed: 'آمروز برای خواندن کتاب به کتابخانه رفتم کنار پنجره نشستم و چند صفحه خواندم دوستم یک داستان تازه برای من آورد بعد از ظهر با هم به خانه برگهتیم'
+
+tesseract/fas   CACHE / SMART PAUSE / HIGHLIGHT
+  merge + native lookup + layout/text save: 69.935 ms | CPU root 78.1 + descendants ~0.0 ms (~111.7% of one core) | peak RSS root 195.1, descendants 0.0, tree 195.1 MiB | 0 child PID(s), 3 samples
+  5 fresh service instances, attach + disk cache read: 13.402 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 195.1, descendants 0.0, tree 195.1 MiB | 0 child PID(s), 2 samples
+  100 existing service page_text lookups: 10.514 ms | CPU root 15.6 + descendants ~0.0 ms (~148.6% of one core) | peak RSS root 195.1, descendants 0.0, tree 195.1 MiB | 0 child PID(s), 2 samples
+
+paddle/eng   Checking and staging installed local models
+Paddle eng PP-OCRv6_small_det (offline copy, config SHA256 prefix 193f435274bf)
+Paddle eng PP-OCRv6_small_rec (offline copy, config SHA256 prefix ab078671bb49)
+  Local staging 796.7 ms, excluded from cold start
+OCR-01 reference workers below use the original batch/session lifetimes.
+
+REAL OCR   paddle/eng manual batch
+  process startup 264.8 ms
+  project imports + instrumentation 165.1 ms
+  Pipeline setup, PID 8008 (stacks sampled at 1 s intervals)
+    local checks and settings: 10.2 ms wall, 15.6 ms process CPU
+    import paddle: 12447.2 ms wall, 1828.1 ms process CPU
+      5 x sampled at <frozen importlib._bootstrap_external>:1191/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+      2 x sampled at <frozen importlib._bootstrap>:488/_call_with_frames_removed <- <frozen importlib._bootstrap_external>:1293/create_module <- <frozen importlib._bootstrap>:813/module_from_spec
+      2 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:1605/find_spec <- <frozen importlib._bootstrap_external>:1506/_get_spec
+      2 x sampled at <frozen importlib._bootstrap_external>:1190/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+      1 x sampled at tokenize.py:457/open <- linecache.py:141/updatecache <- linecache.py:46/getlines
+    import paddleocr: 21424.5 ms wall, 2265.6 ms process CPU
+      7 x sampled at <frozen importlib._bootstrap_external>:1191/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+      5 x sampled at <frozen importlib._bootstrap>:488/_call_with_frames_removed <- <frozen importlib._bootstrap_external>:1293/create_module <- <frozen importlib._bootstrap>:813/module_from_spec
+      4 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:153/_path_is_mode_type <- <frozen importlib._bootstrap_external>:161/_path_isfile
+      2 x sampled at <frozen importlib._bootstrap_external>:1190/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+      2 x sampled at pathlib.py:1013/open <- pathlib.py:1027/read_text <- __init__.py:819/read_text
+      1 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:1208/path_stats <- <frozen importlib._bootstrap_external>:1085/get_code
+    CPU configuration: 0.6 ms wall, 0.0 ms process CPU
+    construct local pipeline: 1798.4 ms wall, 1468.8 ms process CPU
+    OpenCV threads 8
+  startup to page begin 36115.1 ms | CPU root 5937.5 + descendants ~156.2 ms (~16.9% of one core) | peak RSS root 341.0, descendants 4.4, tree 341.0 MiB | 2 child PID(s), 1080 samples
+    model init 35683.9 ms
+  body [cold] 6039.1 ms | CPU root 23140.6 + descendants ~0.0 ms (~383.2% of one core) | peak RSS root 696.8, descendants 0.0, tree 696.8 MiB | 0 child PID(s), 171 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 55.2 | PNG 65.4 | preprocess 91.6 | spread check 6.1 | detection 3441.7 | recognition 2312.3 | layout 1.7 | coverage 12.8
+    1 prediction calls (ms): primary inference x1 5792.9
+  body [warm] 5752.0 ms | CPU root 22812.5 + descendants ~0.0 ms (~396.6% of one core) | peak RSS root 768.5, descendants 0.0, tree 768.5 MiB | 0 child PID(s), 162 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 68.9 | PNG 78.8 | preprocess 81.4 | spread check 5.6 | detection 3276.9 | recognition 2178.1 | layout 1.1 | coverage 12.1
+    1 prediction calls (ms): primary inference x1 5491.8
+  body [warm] 5853.2 ms | CPU root 23156.2 + descendants ~0.0 ms (~395.6% of one core) | peak RSS root 768.8, descendants 0.0, tree 768.8 MiB | 0 child PID(s), 158 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 58.6 | PNG 67.5 | preprocess 78.8 | spread check 6.0 | detection 3264.5 | recognition 2293.2 | layout 1.0 | coverage 23.4
+    1 prediction calls (ms): primary inference x1 5601.7
+  short [additional] 8133.7 ms | CPU root 31781.2 + descendants ~0.0 ms (~390.7% of one core) | peak RSS root 802.4, descendants 0.0, tree 802.4 MiB | 0 child PID(s), 221 samples
+    status partial_text | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 73.0 | PNG 55.9 | preprocess 69.6 | spread check 4.4 | detection 7353.1 | recognition 297.4 | layout 0.4 | coverage 17.6 | recovery crops 60.6
+    2 prediction calls (ms): primary inference x1 3458.0 | recovery inference x1 4261.4
+  blank [additional] 4308.3 ms | CPU root 16453.1 + descendants ~0.0 ms (~381.9% of one core) | peak RSS root 772.0, descendants 0.0, tree 772.0 MiB | 0 child PID(s), 118 samples
+    status no_readable_text | layout empty | preprocess no_horizontal_underlines_found | threads 4
+    Individual predictor timings unavailable or no regions; use combined inference.
+    stages (ms): render 65.3 | PNG 53.0 | preprocess 66.2 | spread check 4.2 | detection 4050.7 | layout 0.0 | coverage 10.0 | recovery crops 29.7
+    1 prediction calls (ms): primary inference x1 4071.0
+  columns [additional] 6669.8 ms | CPU root 25750.0 + descendants ~0.0 ms (~386.1% of one core) | peak RSS root 812.3, descendants 0.0, tree 812.3 MiB | 0 child PID(s), 189 samples
+    status recognized | layout two_columns | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 87.4 | PNG 90.4 | preprocess 98.5 | spread check 6.4 | detection 4272.6 | recognition 2013.4 | layout 21.7 | coverage 30.0
+    1 prediction calls (ms): primary inference x1 6326.5
+  hyphens [additional] 5217.1 ms | CPU root 19875.0 + descendants ~0.0 ms (~381.0% of one core) | peak RSS root 780.3, descendants 0.0, tree 780.3 MiB | 0 child PID(s), 140 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 73.2 | PNG 58.5 | preprocess 72.8 | spread check 4.8 | detection 4117.4 | recognition 843.2 | layout 0.5 | coverage 11.4
+    1 prediction calls (ms): primary inference x1 4990.4
+  underline [additional] 15248.6 ms | CPU root 60078.1 + descendants ~0.0 ms (~394.0% of one core) | peak RSS root 780.5, descendants 0.0, tree 780.5 MiB | 0 child PID(s), 422 samples
+    status recognized | layout top_to_bottom | preprocess underlines_removed | threads 4
+    stages (ms): render 70.6 | PNG 72.7 | preprocess 227.0 | spread check 7.0 | detection 7578.2 | recognition 7048.0 | layout 23.1 | coverage 14.6 | recovery crops 59.1
+    2 prediction calls (ms): primary inference x1 6686.0 | recovery inference x2 8076.3
+  dark [additional] 15411.9 ms | CPU root 60765.6 + descendants ~0.0 ms (~394.3% of one core) | peak RSS root 790.1, descendants 0.0, tree 790.1 MiB | 0 child PID(s), 418 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 4
+    stages (ms): render 66.8 | PNG 69.7 | preprocess 106.7 | spread check 6.9 | detection 7695.1 | recognition 7211.8 | layout 26.9 | coverage 14.2 | recovery crops 74.6
+    2 prediction calls (ms): primary inference x1 6509.7 | recovery inference x2 8525.1
+  paddle/eng body: CER 0.00%  WER 0.00%
+  paddle/eng short: CER 0.00%  WER 0.00%
+  paddle/eng blank: expected zero characters, got 0
+  paddle/eng columns: CER 0.00%  WER 0.00%
+  paddle/eng hyphens: CER 0.00%  WER 0.00%
+  paddle/eng underline: CER 0.00%  WER 0.00%
+  paddle/eng dark: CER 0.00%  WER 0.00%
+
+paddle/eng   CACHE / SMART PAUSE / HIGHLIGHT
+  merge + native lookup + layout/text save: 99.134 ms | CPU root 78.1 + descendants ~0.0 ms (~78.8% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 3 samples
+  5 fresh service instances, attach + disk cache read: 16.227 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 2 samples
+  100 existing service page_text lookups: 12.917 ms | CPU root 15.6 + descendants ~0.0 ms (~121.0% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 2 samples
+  Smart Pause geometry + paragraph detection, first call: 1.915 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 2 samples
+  Smart Pause geometry, repeated call: 1.077 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 2 samples
+  raw OCR line breaks: 'One Million readers visit the town library every year.\nThey come early to find a quiet place near the windows.\nPeople bring their friends to share a good story.\nThe morning light makes every page easy to read.\nAfter lunch the children gather in the garden.\nSeveral families sit together under the old trees.\nEveryone listens as the teacher opens a new book.\nBefore sunset they walk home along the river.'
+  narration paragraph starts: ['One Million readers visit the town ', 'After lunch the children gather in ']
+  Smart Pause segment and cue construction: 1.103 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 197.4, descendants 0.0, tree 197.4 MiB | 0 child PID(s), 2 samples
+  speech cues (type, seconds after): [('paragraph', 0.4), ('paragraph', 0.0)]
+  Highlight positions incl. asynchronous TSV fallback: 1559.987 ms | CPU root 390.6 + descendants ~1328.1 ms (~110.2% of one core) | peak RSS root 204.0, descendants 63.1, tree 263.0 MiB | 4 child PID(s), 47 samples
+  word geometry: 71 words from ['tesseract']
+  HighlightTracker map first utterance (supplied word times): 1.189 ms | CPU root 0.0 + descendants ~0.0 ms (~0.0% of one core) | peak RSS root 199.9, descendants 0.0, tree 199.9 MiB | 0 child PID(s), 2 samples
+  Narrator integration (synthetic audio; includes highlight preparation): 1581.875 ms | CPU root 468.8 + descendants ~1265.6 ms (~109.6% of one core) | peak RSS root 209.8, descendants 63.1, tree 268.9 MiB | 3 child PID(s), 47 samples
+
+REAL OCR   paddle/eng background
+  process startup 286.2 ms
+  project imports + instrumentation 172.4 ms
+  worker-reported engine setup 6562.0 ms (Tesseract checks availability only)
+  Pipeline setup, PID 10544 (stacks sampled at 1 s intervals)
+    local checks and settings: 11.2 ms wall, 15.6 ms process CPU
+    import paddle: 2475.3 ms wall, 1546.9 ms process CPU
+      1 x sampled at win32.py:172/GetConsoleMode <- winterm.py:184/enable_vt_processing <- ansitowin32.py:101/__init__
+      1 x sampled at <frozen importlib._bootstrap_external>:1190/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+    import paddleocr: 2758.4 ms wall, 1984.4 ms process CPU
+      1 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:1605/find_spec <- <frozen importlib._bootstrap_external>:1506/_get_spec
+      1 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:1208/path_stats <- <frozen importlib._bootstrap_external>:1085/get_code
+      1 x sampled at _make.py:226/_compile_and_eval <- _make.py:260/_linecache_and_compile <- _make.py:787/_eval_snippets
+    CPU configuration: 1.2 ms wall, 0.0 ms process CPU
+    construct local pipeline: 1314.2 ms wall, 1468.8 ms process CPU
+    OpenCV threads 8
+  startup to page begin 7029.9 ms | CPU root 5359.4 + descendants ~156.2 ms (~78.5% of one core) | peak RSS root 342.7, descendants 4.4, tree 342.7 MiB | 2 child PID(s), 223 samples
+    model init 6563.7 ms
+  body [cold] 7537.2 ms | CPU root 7875.0 + descendants ~0.0 ms (~104.5% of one core) | peak RSS root 708.8, descendants 0.0, tree 708.8 MiB | 0 child PID(s), 236 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 1
+    stages (ms): render 60.6 | PNG 68.0 | preprocess 97.6 | spread check 5.8 | detection 4660.5 | recognition 2579.1 | layout 1.2 | coverage 12.4
+    1 prediction calls (ms): primary inference x1 7279.5
+  body [warm] 7583.0 ms | CPU root 7890.6 + descendants ~0.0 ms (~104.1% of one core) | peak RSS root 768.4, descendants 0.0, tree 768.4 MiB | 0 child PID(s), 235 samples
+    status recognized | layout top_to_bottom | preprocess no_horizontal_underlines_found | threads 1
+    stages (ms): render 50.1 | PNG 69.8 | preprocess 85.5 | spread check 7.9 | detection 4698.7 | recognition 2604.3 | layout 1.2 | coverage 11.9
+    1 prediction calls (ms): primary inference x1 7343.7
+  paddle/eng background body: CER 0.00%  WER 0.00%
+
+paddle/eng   SINGLE PAGE / Heshmat service
+  start_job to completion (root = controller, descendants = worker tree): 12730.364 ms | CPU root 1812.5 + descendants ~28859.4 ms (~240.9% of one core) | peak RSS root 207.5, descendants 710.1, tree 915.4 MiB | 3 child PID(s), 375 samples
+
+Paddle/eng 02A   INDEPENDENT REQUESTS / full inference, cache reads excluded
+  cold current PID 3404 | model init 6159.0 ms | request 12730.4 ms | idle worker RSS 427.8 MiB
+  Pipeline setup, PID 3404 (stacks sampled at 1 s intervals)
+    local checks and settings: 10.5 ms wall, 15.6 ms process CPU
+    import paddle: 2382.6 ms wall, 1531.2 ms process CPU
+      1 x sampled at <frozen importlib._bootstrap_external>:1190/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+      1 x sampled at py_layer.py:345/__init__ <- zero_bubble_utils.py:99/<module> <- <frozen importlib._bootstrap>:488/_call_with_frames_removed
+    import paddleocr: 2527.6 ms wall, 1890.6 ms process CPU
+      2 x sampled at <frozen importlib._bootstrap_external>:1190/get_data <- <frozen importlib._bootstrap_external>:1091/get_code <- <frozen importlib._bootstrap_external>:995/exec_module
+    CPU configuration: 0.7 ms wall, 0.0 ms process CPU
+    construct local pipeline: 1229.8 ms wall, 1390.6 ms process CPU
+    OpenCV threads 8
+
+Paddle/eng 02A current #2 body repeat
+  request to saved result 6481.0 ms | CPU root 1343.8 + descendants ~25093.8 ms (~407.9% of one core) | peak RSS root 207.5, descendants 769.9, tree 977.4 MiB | 1 child PID(s), 206 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 432.2 MiB
+
+Paddle/eng 02A current #3 body repeat
+  request to saved result 6307.7 ms | CPU root 890.6 + descendants ~24687.5 ms (~405.5% of one core) | peak RSS root 207.5, descendants 772.7, tree 980.1 MiB | 1 child PID(s), 203 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 432.6 MiB
+
+Paddle/eng 02A current #4 short uncached
+  request to saved result 8939.6 ms | CPU root 1640.6 + descendants ~34234.4 ms (~401.3% of one core) | peak RSS root 209.6, descendants 807.6, tree 1015.0 MiB | 1 child PID(s), 281 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 438.4 MiB
+
+Paddle/eng 02A current #5 blank uncached
+  request to saved result 4050.3 ms | CPU root 734.4 + descendants ~15359.4 ms (~397.4% of one core) | peak RSS root 211.7, descendants 776.1, tree 985.7 MiB | 1 child PID(s), 128 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 440.6 MiB
+  Paddle/eng 02A current #5 blank uncached has no reference word boxes. Checked for unexpected residual geometry.
+
+Paddle/eng 02A current #6 columns uncached
+  request to saved result 6947.6 ms | CPU root 1468.8 + descendants ~26453.1 ms (~401.9% of one core) | peak RSS root 214.8, descendants 819.7, tree 1031.4 MiB | 1 child PID(s), 220 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 444.5 MiB
+
+Paddle/eng 02A current #7 hyphens uncached
+  request to saved result 5475.1 ms | CPU root 1015.6 + descendants ~20656.2 ms (~395.8% of one core) | peak RSS root 216.9, descendants 785.6, tree 1000.4 MiB | 1 child PID(s), 172 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 446.7 MiB
+
+Paddle/eng 02A current #8 underline uncached
+  request to saved result 15326.9 ms | CPU root 2687.5 + descendants ~59984.4 ms (~408.9% of one core) | peak RSS root 219.1, descendants 788.8, tree 1005.7 MiB | 1 child PID(s), 489 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 454.3 MiB
+
+Paddle/eng 02A current #9 dark uncached
+  request to saved result 14661.2 ms | CPU root 2843.8 + descendants ~57437.5 ms (~411.2% of one core) | peak RSS root 221.3, descendants 786.0, tree 1005.2 MiB | 1 child PID(s), 466 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 457.3 MiB
+
+Paddle/eng 02A current #10 body repeat
+  request to saved result 7100.6 ms | CPU root 1171.9 + descendants ~27250.0 ms (~400.3% of one core) | peak RSS root 221.4, descendants 799.2, tree 1020.6 MiB | 1 child PID(s), 226 samples
+  PID 3404 | new loads 0 | init 0.0 ms | idle worker RSS 458.6 MiB
+  Manual counters {'starts': 1, 'loads': 1, 'requests': 10, 'reuses': 9, 'crashes': 0, 'retries': 0, 'timeouts': 0, 'idle_exits': 0, 'forced': 0, 'init_ms': 6159.046200000375, 'pid': 3404}
+
+Idle worker    |    sampling CPU and memory for 2 seconds
+
+Paddle/eng 02A background #1 body
+  request to saved result 14571.1 ms | CPU root 1984.4 + descendants ~13531.2 ms (~106.5% of one core) | peak RSS root 221.6, descendants 709.1, tree 930.7 MiB | 4 child PID(s), 486 samples
+  PID 6172 | new loads 1 | init 6254.2 ms | idle worker RSS 428.5 MiB
+
+Paddle/eng 02A background #2 body
+  request to saved result 7597.8 ms | CPU root 1109.4 + descendants ~7734.4 ms (~116.4% of one core) | peak RSS root 221.6, descendants 770.5, tree 992.1 MiB | 1 child PID(s), 252 samples
+  PID 6172 | new loads 0 | init 0.0 ms | idle worker RSS 430.1 MiB
+  Pipeline setup, PID 6172 (stacks sampled at 1 s intervals)
+    local checks and settings: 9.1 ms wall, 0.0 ms process CPU
+    import paddle: 2299.0 ms wall, 1468.8 ms process CPU
+      2 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen importlib._bootstrap_external>:1605/find_spec <- <frozen importlib._bootstrap_external>:1506/_get_spec
+    import paddleocr: 2627.7 ms wall, 2140.6 ms process CPU
+      1 x sampled at <frozen importlib._bootstrap>:488/_call_with_frames_removed <- <frozen importlib._bootstrap_external>:1293/create_module <- <frozen importlib._bootstrap>:813/module_from_spec
+      1 x sampled at <frozen importlib._bootstrap_external>:147/_path_stat <- <frozen zipimport>:75/__init__ <- <frozen importlib._bootstrap_external>:1467/_path_hooks
+    CPU configuration: 82.9 ms wall, 0.0 ms process CPU
+    construct local pipeline: 1227.9 ms wall, 1375.0 ms process CPU
+    OpenCV threads 8
+  Cumulative counters {'starts': 2, 'loads': 2, 'requests': 12, 'reuses': 10, 'crashes': 0, 'retries': 0, 'timeouts': 0, 'idle_exits': 0, 'forced': 0, 'init_ms': 6254.202299999633, 'pid': 6172}
+  Shutdown 478.1 ms | live worker PIDs [] | counters {'starts': 2, 'loads': 2, 'requests': 12, 'reuses': 10, 'crashes': 0, 'retries': 0, 'timeouts': 0, 'idle_exits': 0, 'forced': 0, 'init_ms': 6254.202299999633, 'pid': None}
+
+ALL CHECKS
+------------------------------------------------------------------------------
+PASS  [FIXTURE] faint ink in gap or margins preserves recovery
+PASS  [FIXTURE] isolated bands with verified blank gap
+PASS  [FIXTURE] omit only uniform light crops and keep original offsets
+PASS  [FIXTURE] uncertain geometry or confidence preserves recovery
+PASS  [MOCK OCR] only a gap can use the paragraph shortcut
+PASS  [FIXTURE] background result respects edit and restore uses ocr
+PASS  [FIXTURE] edit elsewhere preserves million and new word stays unmapped
+PASS  [FIXTURE] failed ocr does not erase text
+PASS  [FIXTURE] old geometry not reused after replacement
+PASS  [FIXTURE] pdf replacement rejects stale text and edits
+PASS  [REAL LOGIC] background buffer pause and no retry loop
+PASS  [REAL LOGIC] join discretionary hyphen keep compound
+PASS  [REAL LOGIC] persian english cleanup and boundaries
+PASS  [REAL LOGIC] select missing partial changed engine and language
+PASS  [REAL LOGIC] smart pause heading paragraph and disabled
+PASS  [FIXTURE] geometry inserts only real paragraph break
+PASS  [FIXTURE] overlap recovery keeps distant repetitions
+PASS  [FIXTURE] paddle two columns shuffled boxes
+PASS  [FIXTURE] rtl and ltr word boxes
+PASS  [FIXTURE] tsv word box normalization and line identity
+PASS  [MOCK OCR] successful first pass survives failed retries
+PASS  [FIXTURE + MOCK AUDIO] edited ocr pdf pause seek and word sync
+PASS  [REAL PDF] editor save reopen restore and source priority
+PASS  [REAL PDF] highlight does not span column gutter
+PASS  [REAL PDF] hyphenated highlight stays on both lines
+PASS  [REAL PDF] native paragraph order
+PASS  [REAL PDF] native two column reading order
+PASS  [REAL PDF] no hidden text in scan
+PASS  [REAL PDF] timed highlight prefix and word coordinates
+PASS  [HARNESS] cache miss is not a hit
+PASS  [HARNESS] distance counts insertions deletions substitutions
+PASS  [HARNESS] lazy crop timer excludes time spent in consumer
+PASS  [HARNESS] observer preserves results and errors
+PASS  [HARNESS] summary never masks failure or skip
+PASS  [MOCK OCR] distinct nested predictor timings
+PASS  [MOCK OCR] incomplete models are skipped without loading
+PASS  [MOCK OCR] paddle guard rejects missing files and network
+PASS  [REAL LOGIC] startup records independent stages on failure and stops observer
+PASS  [FIXTURE] ambiguous gutters or short tables are not reordered
+PASS  [FIXTURE] left continues below shorter right column
+PASS  [FIXTURE] persian letter mapping is scoped and preserves bounds
+PASS  [FIXTURE] positioned recovery corrects same line without moving it
+PASS  [FIXTURE] right first for persian columns
+PASS  [FIXTURE] strong recovery winner keeps its own geometry
+PASS  [SPAWN + MOCK OCR] no model at open and close retires idle worker
+PASS  [REAL LOGIC] faint or isolated mark does not count as blank
+PASS  [REAL LOGIC] uniform page needs no single character fallback
+PASS  [FIXTURE] normal leading before wide gap does not create third paragraph
+PASS  [MOCK OCR] disagreeing sparse passes do not bypass recovery
+PASS  [MOCK OCR] ambiguous or unrelated rows stay unmapped
+PASS  [MOCK OCR] recovery is not specific to one book
+PASS  [MOCK OCR] two ocr errors across lines do not erase title end
+PASS  [MOCK OCR] edit elsewhere preserves original box after seek
+PASS  [MOCK OCR] inserted occurrence does not inherit the printed box
+PASS  [MOCK OCR] modified line duplicate line and missing provenance are excluded
+PASS  [REAL LOGIC] forward seek can continue into audio prepared later
+PASS  [REAL LOGIC] forward seek crosses chunks and walks back again
+PASS  [REAL LOGIC] seek keeps pause and can reopen a finished buffer
+PASS  [MOCK AUDIO] forward seek stops at the end of prepared audio
+PASS  [MOCK AUDIO] forward then backward updates position and highlight
+PASS  [MOCK AUDIO] seek buttons are exposed on the api mixin
+PASS  [MOCK AUDIO] seek requires active playback and a valid amount
+PASS  [MOCK AUDIO] seek that moves nothing does not invalidate the highlight
+PASS  [MOCK AUDIO] seek works while paused and keeps narration paused
+PASS  [FIXTURE] stale sidecar rejected after identical tag rerun and reopen
+PASS  [SPAWN + MOCK OCR] background audio gate and reuse across sessions
+PASS  [SPAWN + MOCK OCR] batch and separate current share one model
+PASS  [SPAWN + MOCK OCR] book replaced with same id during request
+PASS  [SPAWN + MOCK OCR] cancel during initialization then fresh request
+PASS  [SPAWN + MOCK OCR] cancel mid batch keeps only committed pages
+PASS  [SPAWN + MOCK OCR] changed page during background does not duplicate results
+PASS  [SPAWN + MOCK OCR] engine change cancels pending result
+PASS  [SPAWN + MOCK OCR] first crash retries only the uncommitted page
+PASS  [SPAWN + MOCK OCR] idle expiry releases then reloads
+PASS  [SPAWN + MOCK OCR] inflight pdf signature change rejects text and boxes
+PASS  [SPAWN + MOCK OCR] language engine and model updates retire old profile
+PASS  [SPAWN + MOCK OCR] lazy first load independent pages and cache reopen
+PASS  [SPAWN + MOCK OCR] manual preempts background and releases old process
+PASS  [SPAWN + MOCK OCR] many requests keep one process and no pending replies
+PASS  [SPAWN + MOCK OCR] model error is not an infinite crash retry
+PASS  [SPAWN + MOCK OCR] model replaced in flight discards output
+PASS  [SPAWN + MOCK OCR] navigation cannot redirect result and new edit wins
+PASS  [SPAWN + MOCK OCR] rapid manual clicks and narration do not duplicate
+PASS  [SPAWN + MOCK OCR] repeated crash stops after one retry
+PASS  [SPAWN + MOCK OCR] request id and page mismatch never reach cache
+PASS  [SPAWN + MOCK OCR] shutdown mid request is final and idempotent
+PASS  [SPAWN + MOCK OCR] simultaneous calls return only their own page
+PASS  [SPAWN + MOCK OCR] timeout during initialization and page
+PASS  [SPAWN + MOCK OCR] warm worker found dead before next request
+PASS  [REAL INPUT + MOCK OCR] exact png and pdf points at normal and capped sizes
+PASS  [REAL INPUT + MOCK OCR] incomplete model rejected before spawn without repair
+PASS  [REAL OCR] tesseract/eng manual batch repeatability
+PASS  [REAL OCR] tesseract/eng body text
+PASS  [REAL OCR] tesseract/eng short text
+PASS  [REAL OCR] tesseract/eng blank text
+PASS  [REAL OCR] tesseract/eng columns text
+PASS  [REAL OCR] tesseract/eng columns order
+PASS  [REAL OCR] tesseract/eng hyphens text
+PASS  [REAL OCR] tesseract/eng hyphens speech
+PASS  [REAL OCR] tesseract/eng underline text
+PASS  [REAL OCR] tesseract/eng dark text
+PASS  [REAL OCR] tesseract/eng cache round trip
+PASS  [REAL OCR] tesseract/eng speech preserves OCR text
+PASS  [REAL OCR] tesseract/eng two paragraphs
+PASS  [REAL OCR] tesseract/eng speech segmentation
+PASS  [REAL OCR] tesseract/eng coordinate bounds
+PASS  [REAL OCR] tesseract/eng printed box Million
+PASS  [REAL OCR] tesseract/eng printed box garden.
+PASS  [REAL OCR] tesseract/eng printed box sunset
+PASS  [REAL OCR + MOCK TIMING] tesseract/eng timed Million
+PASS  [REAL OCR + MOCK AUDIO] tesseract/eng scan -> edit -> audio queue -> +/-7 s highlight -> restore
+PASS  [REAL OCR] tesseract/eng background repeatability
+PASS  [REAL OCR] tesseract/eng background body text
+PASS  [REAL OCR] tesseract/eng foreground vs background
+PASS  [REAL OCR] tesseract/eng current page saved vs batch
+PASS  [REAL OCR] tesseract/fas manual batch repeatability
+FAIL  [REAL OCR] tesseract/fas persian text  |  CER 4.14%  WER 17.24%
+PASS  [REAL OCR] tesseract/fas cache round trip
+PASS  [REAL OCR] paddle/eng manual batch repeatability
+PASS  [REAL OCR] paddle/eng body text
+PASS  [REAL OCR] paddle/eng short text
+PASS  [REAL OCR] paddle/eng blank text
+PASS  [REAL OCR] paddle/eng columns text
+PASS  [REAL OCR] paddle/eng columns order
+PASS  [REAL OCR] paddle/eng hyphens text
+PASS  [REAL OCR] paddle/eng hyphens speech
+PASS  [REAL OCR] paddle/eng underline text
+PASS  [REAL OCR] paddle/eng dark text
+PASS  [REAL OCR] paddle/eng cache round trip
+PASS  [REAL OCR] paddle/eng speech preserves OCR text
+PASS  [REAL OCR] paddle/eng two paragraphs
+PASS  [REAL OCR] paddle/eng speech segmentation
+PASS  [REAL OCR] paddle/eng coordinate bounds
+PASS  [REAL OCR] paddle/eng printed box Million
+PASS  [REAL OCR] paddle/eng printed box garden.
+PASS  [REAL OCR] paddle/eng printed box sunset
+PASS  [REAL OCR + MOCK TIMING] paddle/eng timed Million
+PASS  [REAL OCR + MOCK AUDIO] paddle/eng scan -> edit -> audio queue -> +/-7 s highlight -> restore
+PASS  [REAL OCR] paddle/eng background repeatability
+PASS  [REAL OCR] paddle/eng background body text
+PASS  [REAL OCR] paddle/eng foreground vs background
+PASS  [REAL OCR] paddle/eng current page saved vs batch
+PASS  [REAL OCR 02A] Paddle/eng 02A cold current text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A cold current saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #2 body repeat inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #2 body repeat text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #2 body repeat saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #3 body repeat inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #3 body repeat text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #3 body repeat saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #4 short uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #4 short uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #4 short uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #5 blank uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #5 blank uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #5 blank uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #6 columns uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #6 columns uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #6 columns uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #7 hyphens uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #7 hyphens uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #7 hyphens uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #8 underline uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #8 underline uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #8 underline uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #9 dark uncached inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #9 dark uncached text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #9 dark uncached saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A current #10 body repeat inference
+PASS  [REAL OCR 02A] Paddle/eng 02A current #10 body repeat text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A current #10 body repeat saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A manual worker reuse
+PASS  [REAL OCR 02A] Paddle/eng 02A background #1 body inference
+PASS  [REAL OCR 02A] Paddle/eng 02A background #1 body text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A background #1 body saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A background #2 body inference
+PASS  [REAL OCR 02A] Paddle/eng 02A background #2 body text and order
+PASS  [REAL OCR 02A] Paddle/eng 02A background #2 body saved layout
+PASS  [REAL OCR 02A] Paddle/eng 02A single-thread background reuse
+PASS  [REAL OCR 02A] Paddle/eng 02A cleanup

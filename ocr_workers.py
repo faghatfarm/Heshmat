@@ -21,6 +21,13 @@ from pathlib import Path
 from ocr_engine import OCRError, check_ocr_support, recognize_pdf_page
 from ocr_logic import AUTO_OCR_CPU_THREADS
 
+
+def configure_image_threads():
+    # OpenCV has its own pool independent of OMP_NUM_THREADS. Set its
+    # startup default only inside spawned OCR workers, before first import.
+    os.environ.setdefault("OPENCV_FOR_THREADS_NUM", "1")
+
+
 def _send_worker_message(connection, kind, payload):
     try:
         connection.send((kind, payload))
@@ -42,6 +49,7 @@ def paddle_page(page, page_number, pipeline, language, paddle_cache_dir):
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
                           colorspace=fitz.csRGB, alpha=False, annots=False)
     page_png = pix.tobytes("png")
+    del pix  # release the uncompressed RGB page before native inference
     text, diagnostic = recognize_image_png_detailed(
         page_png, pipeline, language,
         diagnostics_dir=str(Path(paddle_cache_dir).parent / "paddle_diagnostics"),
@@ -55,6 +63,7 @@ def paddle_page(page, page_number, pipeline, language, paddle_cache_dir):
 def pdf_ocr_process_worker(path, page_numbers, language, engine, tesseract_cmd,
                            tessdata_dir, paddle_cache_dir, connection, cancel_event):
     """Run the selected OCR backend in a child process with an isolated PDF handle."""
+    configure_image_threads()
     recognized, page_errors, page_diagnostics = [], [], []
     completed = 0
     cancelled = False
@@ -156,6 +165,7 @@ def pdf_ocr_background_worker(path, engine, language, tesseract_cmd,
     """Persistent, low-priority OCR worker. Loads its engine once and accepts one page at a time."""
     doc = None
     try:
+        configure_image_threads()
         _set_current_process_low_priority()
         import pymupdf as fitz
         doc = fitz.open(path)

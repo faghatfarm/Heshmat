@@ -1,8 +1,12 @@
-# Heshmat OCR-01
+# Heshmat OCR-03 diagnostics
 
-Extract the ZIP. Copy **RUN_OCR_01.bat** and the **ocr01** folder together into the Heshmat folder containing main.py. Double-click the BAT. Leave the console open while tests run. To reduce noise, avoid other heavy workloads during the run.
+Install all files from the OCR-03 update into the Heshmat folder containing main.py. Close Heshmat and use **RUN_OCR_01.bat**. Double-click the BAT. Leave the console open while tests run. To reduce noise, avoid other heavy workloads during the run.
 
 Notepad opens one timestamped UTF-8 report in **OCR01_Reports**. If the application folder cannot be written to, the report goes in **%TEMP%\Heshmat_OCR01**. The console prints the path. Send the TXT file even if some checks fail. An interrupted report is marked incomplete.
+
+The console counts completed checks and pages. During long operations it prints elapsed time. The report filename starts with **OCR03_**. The first Paddle reference batch, fresh background worker and persistent application worker have separate setup timings. File staging is outside the first batch timer. Each setup lists import and pipeline wall time, process CPU and Python stack samples for slow stages. A slow import does not identify a particular disk, antivirus or system service.
+
+The final manual idle CPU measurement uses two seconds outside the timing series. An increase in resident memory between different page shapes alone cannot confirm a leak. The report also checks worker reuse and exit.
 
 ## Scope
 

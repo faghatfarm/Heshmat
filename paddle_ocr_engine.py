@@ -217,7 +217,7 @@ def check_paddleocr_support() -> tuple[str, str]:
 
 
 def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4,
-                      *, local_models: dict[str, str] | None = None):
+                      *, local_models: dict[str, str] | None = None, startup_step=None):
     """Build a CPU pipeline. Persistent workers supply both validated local model paths."""
     if language not in LANGUAGE_CONFIG:
         raise OCRError(f"Unsupported OCR language selection: {language}")
@@ -267,7 +267,11 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
 
     model_init_started = time.perf_counter()
     try:
+        if startup_step:
+            startup_step("import paddle")
         import paddle
+        if startup_step:
+            startup_step("import paddleocr")
         from paddleocr import PaddleOCR
     except Exception as exc:
         raise OCRError(
@@ -280,6 +284,8 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
         # Explicit CPU execution avoids using or competing with the separate
         # Kokoro DirectML option. Up to four threads balance throughput and UI
         # responsiveness on typical desktop CPUs.
+        if startup_step:
+            startup_step("CPU configuration")
         paddle.set_device("cpu")
         if hasattr(paddle, "set_num_threads"):
             paddle.set_num_threads(max(1, int(cpu_threads)))
@@ -318,6 +324,8 @@ def create_paddle_ocr(language: str, cache_dir: str | Path, cpu_threads: int = 4
         # Its host manager now has all official hosters enabled (flag configured
         # before import), so a failed source can fall back automatically.
         try:
+            if startup_step:
+                startup_step("construct local pipeline")
             pipeline = _construct_pipeline()
         except Exception as first_error:
             if local_models is not None:
@@ -586,6 +594,11 @@ def _box_bounds(box: Any) -> tuple[float, float, float, float] | None:
         return None
 
 
+# The Arabic recognizer also emits Arabic code points for Persian kaf/yeh.
+# Limit this one-to-one mapping to new Persian OCR, before building geometry.
+_PERSIAN_LETTERS = str.maketrans("كي", "کی")
+
+
 def _paddle_result_blocks(results: Any, language: str,
                           offset_x: float = 0.0, offset_y: float = 0.0,
                           source: str = "unknown") -> list[dict]:
@@ -660,6 +673,8 @@ def _paddle_result_blocks(results: Any, language: str,
             text = clean_ocr_text(str(raw_text or "")).replace("\n", " ").strip()
             if not text:
                 continue
+            if language in ("fas", "fas+eng"):
+                text = text.translate(_PERSIAN_LETTERS)
             bounds = _box_bounds(boxes[index]) if index < len(boxes) else None
             confidence = None
             if index < len(scores):
@@ -717,6 +732,28 @@ def _paddle_source_priority(source: str) -> int:
     return 1
 
 
+def _aligned_retry(a, b):
+    """Same complete line read at two scales, even if vertical padding differs."""
+    sources = (a.get("source", ""), b.get("source", ""))
+    if "full_page" not in sources or not any(str(s).startswith("content_tile_") for s in sources):
+        return False
+    if a.get("box") is None or b.get("box") is None:
+        return False
+    x, y, r, d = a["box"]
+    X, Y, R, D = b["box"]
+    h, H = d-y, D-Y
+    if (min(h, H, r-x, R-X) <= 0 or max(h, H) > 2 * min(h, H)
+            or min(r, R)-max(x, X) < .9 * max(r-x, R-X)
+            or min(d, D)-max(y, Y) < .85 * min(h, H)
+            or abs((d+y)-(D+Y)) > .3 * max(h, H)):
+        return False
+    from difflib import SequenceMatcher
+    first, other = (re.sub(r"\s+", "", item["text"]).casefold() for item in (a, b))
+    return (min(len(first), len(other)) >= 8
+            and re.findall(r"[\d\W]", first) == re.findall(r"[\d\W]", other)
+            and SequenceMatcher(None, first, other, autojunk=False).ratio() >= .75)
+
+
 def _prefer_paddle_block(candidate: dict, existing: dict) -> bool:
     """Choose the better read when two detections occupy the same page region."""
     new_conf = candidate.get("confidence")
@@ -758,6 +795,13 @@ def _paddle_blocks_are_duplicate(candidate: dict, existing: dict) -> bool:
     from difflib import SequenceMatcher
     import unicodedata
 
+    box, old_box = candidate.get("box"), existing.get("box")
+    # Most pairs are unrelated. Reject disjoint rectangles before text matching.
+    if box is not None and old_box is not None and (
+            box[3] <= old_box[1] or old_box[3] <= box[1]
+            or box[2] <= old_box[0] or old_box[2] <= box[0]):
+        return False
+
     text = str(candidate.get("text") or "").strip()
     old = str(existing.get("text") or "").strip()
     key = re.sub(r"[^\w]", "", unicodedata.normalize("NFKC", text).casefold())
@@ -765,8 +809,6 @@ def _paddle_blocks_are_duplicate(candidate: dict, existing: dict) -> bool:
     if not key or not old_key:
         return False
 
-    box = candidate.get("box")
-    old_box = existing.get("box")
     if box is None or old_box is None:
         if box is not None or old_box is not None:
             return False
@@ -794,7 +836,7 @@ def _paddle_blocks_are_duplicate(candidate: dict, existing: dict) -> bool:
                            and height_ratio <= 1.65)
     overlapping_same_line = (vertical_overlap >= 0.50 and horizontal_overlap >= 0.30
                              and textual_duplicate)
-    return bool(contained_same_line or overlapping_same_line)
+    return bool(contained_same_line or overlapping_same_line or _aligned_retry(candidate, existing))
 
 
 def _deduplicate_paddle_blocks(blocks: list[dict]) -> list[dict]:
@@ -808,8 +850,20 @@ def _deduplicate_paddle_blocks(blocks: list[dict]) -> list[dict]:
                              if _paddle_blocks_are_duplicate(block, previous)), None)
         if duplicate_at is None:
             kept.append(block)
-        elif _prefer_paddle_block(block, kept[duplicate_at]):
-            kept[duplicate_at] = block
+        else:
+            current = kept[duplicate_at]
+            if _prefer_paddle_block(block, current):
+                # Respect existing clear winners, including their geometry.
+                kept[duplicate_at] = block
+            elif (current.get("source") == "full_page"
+                  and current.get("confidence") is not None
+                  and (block.get("confidence") or 0) >= .97
+                  and block["confidence"] - current["confidence"] >= .07
+                  and len(text) > len(current["text"])
+                  and _aligned_retry(block, current)):
+                # A higher-resolution read restores dropped characters.
+                # Keep the original line rectangle for this close decision.
+                kept[duplicate_at] = dict(block, box=current["box"])
     return kept
 
 
@@ -1658,7 +1712,58 @@ def _find_ink_content_bounds(png_bytes: bytes) -> tuple[int, int, int, int] | No
         return None
 
 
-def _make_recovery_tiles(png_bytes: bytes, max_tiles: int = PADDLE_RECOVERY_TILE_COUNT) -> list[tuple[str, bytes, int, int]]:
+def _covered_paragraph_gap(prepared_png, blocks, layout, lines):
+    """Can a gap-only retry be omitted on a clean single-column page?
+
+    Independently count horizontal ink bands on the exact input to Paddle.
+    Require one strong, similarly sized box per band, covering every non-paper
+    pixel including the margins. Never infer blank space from OCR boxes alone.
+    """
+    if (layout.get("layout_strategy") != "top_to_bottom" or layout.get("column_split")
+            or lines < 4 or lines != len(blocks)):
+        return False
+    try:
+        import numpy as np
+        from PIL import Image
+        # A veto on skipping, never a recognition filter. Allow a generous
+        # margin below the 0.12 confidence advantage required to replace a
+        # full-page duplicate in _prefer_paddle_block.
+        if any(not b.get("box") or not 0.98 <= float(b["confidence"]) <= 1
+               or not b["text"].isascii() for b in blocks):
+            return False
+        with Image.open(BytesIO(prepared_png)) as image:
+            if image.mode != "L":
+                return False
+            gray = np.asarray(image)
+        paper = gray.max()
+        if paper < 250:
+            return False
+        occupied = (gray != paper).any(axis=1)
+        edges = np.flatnonzero(np.diff(np.r_[False, occupied, False]))
+        if len(edges) != 2 * lines:
+            return False
+        boxes = sorted((b["box"] for b in blocks), key=lambda box: box[1])
+        height = statistics.median(y1 - y0 for _, y0, _, y1 in boxes)
+        left = statistics.median(box[0] for box in boxes)
+        for (start, end), (x0, y0, x1, y1) in zip(edges.reshape(-1, 2), boxes):
+            band = gray[start:end]
+            if not (0 <= y0 <= start < end <= y1 <= gray.shape[0]
+                    and 0 <= x0 < x1 <= gray.shape[1]
+                    and abs(x0 - left) <= height
+                    and 0.75 * height <= y1 - y0 <= 1.25 * height
+                    and end - start >= 0.5 * height and band.min() < 64):
+                return False
+            cols = np.flatnonzero((band != paper).any(axis=0))
+            if cols[0] < x0 or cols[-1] >= x1:
+                return False
+        return True
+    except Exception:
+        # Unavailable image analysis or incomplete metadata keeps original OCR.
+        return False
+
+
+def _make_recovery_tiles(png_bytes: bytes, max_tiles: int = PADDLE_RECOVERY_TILE_COUNT,
+                         *, omit_blank: bool = False, content_bounds=None) -> list[tuple[str, bytes, int, int]]:
     """Create overlapping vertical page-content tiles for missed first/last lines."""
     from PIL import Image
     try:
@@ -1666,10 +1771,9 @@ def _make_recovery_tiles(png_bytes: bytes, max_tiles: int = PADDLE_RECOVERY_TILE
             image = source.convert("RGB")
     except Exception:
         return []
-    bounds = _find_ink_content_bounds(png_bytes) or (0, 0, image.width, image.height)
+    bounds = content_bounds or _find_ink_content_bounds(png_bytes) or (0, 0, image.width, image.height)
     x0, y0, x1, y1 = bounds
-    content = image.crop(bounds)
-    width, height = content.size
+    width, height = x1 - x0, y1 - y0
     if height < 500 or width < 300:
         return []
     tile_height = min(height, max(int(height * 0.62), 480))
@@ -1687,8 +1791,13 @@ def _make_recovery_tiles(png_bytes: bytes, max_tiles: int = PADDLE_RECOVERY_TILE
     output = []
     for index, top in enumerate(starts):
         bottom = min(height, top + tile_height)
+        crop = image.crop((x0, y0 + top, x1, y0 + bottom))
+        # Inspect the complete crop including its overlap. Even one different
+        # pixel (for example a faint note) retains the original prediction.
+        if omit_blank and all(lo == hi and lo >= 250 for lo, hi in crop.getextrema()):
+            continue
         buffer = BytesIO()
-        image.crop((x0, y0 + top, x1, y0 + bottom)).save(buffer, format="PNG", optimize=False)
+        crop.save(buffer, format="PNG", optimize=False)
         output.append((f"content_tile_{index + 1}", buffer.getvalue(), x0, y0 + top))
     return output
 
@@ -1973,6 +2082,9 @@ def recognize_image_png_detailed(png_bytes: bytes, pipeline, language: str,
         attempts.append({"variant": "full_page", "error": f"{type(exc).__name__}: {exc}",
                          "seconds": round(time.perf_counter() - first_started, 3)})
 
+    # Prediction objects may own the full decoded page. Only the detached
+    # strings, bounds and confidence values are needed for merging.
+    del full_results
     # Trigger recovery not only for short OCR output but also when the first
     # detected box starts far below the first printed content on the page.
     content_bounds = _find_ink_content_bounds(prepared_png)
@@ -2002,11 +2114,24 @@ def recognize_image_png_detailed(png_bytes: bytes, pipeline, language: str,
     needs_recovery = (not first_text or first_score < 220 or first_line_count < 4
                       or missing_top or large_vertical_gaps > 0 or underline_detected)
 
-    if needs_recovery:
+    # Limit the fast path to the validated profile and successful primary
+    # inference. Keep every risk signal except positively verified whitespace.
+    adaptive = (needs_recovery and language == "eng" and spread_gutter is None
+                and not missing_top and not underline_detected
+                and not prep_info.get("dark_background_inverted")
+                and prep_info.get("preprocess_status") == "no_horizontal_underlines_found"
+                and attempts[-1].get("variant") == "full_page" and "error" not in attempts[-1])
+    verified_gap = (adaptive and large_vertical_gaps > 0 and first_score >= 220
+                    and first_line_count >= 4
+                    and _covered_paragraph_gap(prepared_png, first_blocks, first_layout_info,
+                                               first_line_count))
+    if needs_recovery and not verified_gap:
         remaining_predictions = max(0, PADDLE_FAST_MAX_PREDICTIONS - prediction_count)
         tiles = _make_recovery_tiles(
             prepared_png,
             max_tiles=min(PADDLE_RECOVERY_TILE_COUNT, remaining_predictions),
+            omit_blank=adaptive,
+            content_bounds=content_bounds or ((0, 0, *page_size) if page_size else None),
         )
         if tiles:
             tile_results: list[dict] = []
@@ -2046,6 +2171,8 @@ def recognize_image_png_detailed(png_bytes: bytes, pipeline, language: str,
                         "lines": sum(bool(line.strip()) for line in tile_text.splitlines()),
                         "unpositioned_blocks": missing_tile_boxes,
                     })
+                del result_groups
+                results = None
                 all_blocks.extend(tile_results)
                 attempts[-1]["batch_seconds"] = round(time.perf_counter() - tile_started, 3)
             except Exception as exc:
@@ -2098,6 +2225,7 @@ def recognize_image_png_detailed(png_bytes: bytes, pipeline, language: str,
         "content_bounds": content_bounds,
         "missing_top_detected": bool(missing_top),
         "large_vertical_gaps": int(large_vertical_gaps),
+        "verified_paragraph_gap": verified_gap,
         "underline_detected": bool(underline_detected),
         "page_number": page_number,
         "attempts": attempts,

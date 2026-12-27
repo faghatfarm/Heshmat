@@ -91,7 +91,7 @@ def log_stages(report, row, engine):
     if engine == "tesseract":
         initial = next((ms for key, ms, _ in row["events"] if key.startswith("PSM ")), None)
         recognition = sum(ms for key, ms in stages.items() if key.startswith("PSM "))
-        prep = sum(stages.get(k, 0) for k in ("enhance", "underline", "band crop"))
+        prep = sum(stages.get(k, 0) for k in ("enhance", "underline", "band crop", "ink rows"))
         if initial is not None:
             report.line(f"    preprocess {prep:.1f} ms | CLI incl. model load + detection + recognition"
                         f" {recognition:.1f} ms | first {initial:.1f}, recovery {recognition-initial:.1f}"
@@ -124,7 +124,7 @@ def run_worker(config, pages, background, report):
     rows = []
     stage = "spawn"
     done = False
-    started = time.perf_counter()
+    stage_start = started = time.perf_counter()
     proc.start()
     child.close()
     try:
@@ -135,6 +135,7 @@ def run_worker(config, pages, background, report):
                 raise TimeoutError(f"Worker timeout during {stage} (300 s without a completed stage)")
             meter.sample()
             if not parent.poll(PERIOD):
+                report.heartbeat(stage, stage_start)
                 if not proc.is_alive() and not parent.poll():
                     raise RuntimeError(f"Worker exited during {stage} (code {proc.exitcode})")
                 continue
@@ -157,13 +158,17 @@ def run_worker(config, pages, background, report):
                 parent.send({"op": "ocr_page", "page": pages[0]})
             elif kind == "begin":
                 if not rows:
+                    if engine == "paddle":
+                        from ocr01.startup import log_startup
+                        log_startup(report, config["cache"], proc.pid)
                     init = (data["start"]-started)*1000
                     report.line(f"  startup to page begin {init:.1f} ms | " + meter.format(init, data["cpu"]*1000))
                     for key, ms, ok in data["events"]:
                         report.line(f"    {key} {ms:.1f} ms")
                 meter.reset()
                 stage = NAMES[data["page"]]
-                print(f"    {len(rows)+1}/{len(pages)}   {stage}", flush=True)
+                stage_start = now
+                report.bar("Reading "+stage, len(rows), len(pages))
                 deadline = now + 300
             elif kind == "page_result":
                 if len(rows) >= len(pages) or data["page"] != pages[len(rows)]:
@@ -176,6 +181,8 @@ def run_worker(config, pages, background, report):
                 if data["error"]:
                     report.add("ERROR", "REAL OCR", f"{title} {stage}", data["error"])
                 rows.append(data)
+                if len(rows) == len(pages):
+                    report.bar(title, len(rows), len(pages))
                 stage = "next page or shutdown"
                 if background:
                     done = len(rows) == len(pages)
@@ -196,6 +203,22 @@ def run_worker(config, pages, background, report):
             cancel.set()
             stop_tree(proc)
         proc.close()
+    if engine == "paddle":
+        # Only the existing opt-in probe records these events. A single
+        # recovery call can contain multiple tile images.
+        primary_ms = recovery_ms = retries = tiles = verified = 0
+        for row in rows:
+            verified += bool((row.get("diagnostic") or {}).get("verified_paragraph_gap"))
+            for key, ms, _ in row["events"]:
+                if key.startswith("primary inference"):
+                    primary_ms += ms
+                elif key.startswith("recovery inference"):
+                    recovery_ms += ms
+                    retries += 1
+                    tiles += int(key.rsplit("x", 1)[1])
+        report.summary.append(f"OCR-02B {title} | {len(rows)} requests | {retries} recovery calls"
+                              f" | {tiles} tiles | {verified} verified gaps"
+                              f" | primary {primary_ms:.1f} ms | recovery {recovery_ms:.1f} ms (totals)")
     first = rows[0]
     warm = [r for r in rows[1:] if r["page"] == first["page"] and not r["error"]]
     if warm and not first["error"]:
@@ -223,6 +246,7 @@ def current_job(config, row, report, *, reference=None, background=None):
             if not result.get("ok"):
                 raise RuntimeError(result.get("error", "Could not start current page"))
             while ocr.is_busy():
+                report.heartbeat(title+" current page", start)
                 if time.perf_counter()-start > 300:
                     ocr.cancel_job()
                     until = time.perf_counter()+10

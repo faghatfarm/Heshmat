@@ -202,7 +202,7 @@ def _saved_paddle_layout(ocr, book, page: int) -> dict | None:
 def _tesseract_layout(ocr, book, page: int, language: str) -> dict | None:
     """Get Tesseract TSV line geometry for one page if saved Paddle geometry is absent."""
     try:
-        from ocr_engine import find_tesseract, render_page_png
+        from ocr_engine import find_tesseract, render_page_png, _regular_wraps
         import pymupdf as fitz
         settings = ocr.settings()
         command = find_tesseract(settings.get("tesseract_cmd") or None)
@@ -220,7 +220,7 @@ def _tesseract_layout(ocr, book, page: int, language: str) -> dict | None:
             return None
         command_line = [str(command), "stdin", "stdout", "--tessdata-dir", str(ocr.tessdata_dir),
                         "-l", language, "--oem", "1", "--psm", "3",
-                        "-c", "user_defined_dpi=300", "tsv"]
+                        "-c", "user_defined_dpi=300", "-c", "tessedit_create_tsv=1"]
         env = os.environ.copy()
         env["OMP_THREAD_LIMIT"] = "2"
         result = subprocess.run(command_line, input=png, capture_output=True, timeout=90,
@@ -256,6 +256,10 @@ def _tesseract_layout(ocr, book, page: int, language: str) -> dict | None:
             })
         if len(lines) < 2:
             return None
+        # Some text-only model directories lack configs/tsv. After requesting
+        # TSV explicitly, corroborate paragraph IDs with the same OCR geometry.
+        for index in sorted(_regular_wraps([line["box"] for line in lines])):
+            lines[index]["paragraph_id"] = lines[index-1]["paragraph_id"]
         title_groups = []
         try:
             import ocr_logic

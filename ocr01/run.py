@@ -94,7 +94,7 @@ def system_info(report):
     except Exception:
         report.add("SKIP", "REAL OCR", "OpenCV underline-removal path",
                    "OpenCV unavailable. Underlined scan is still checked using the installed app fallback.")
-    report.line("OCR-02A on reference 11b458e03c96. Actual project source SHA256 prefixes (LF normalized):")
+    report.line("OCR-03 on the Windows-validated OCR-02B baseline. Actual project source SHA256 prefixes (LF normalized):")
     for stem in ("ocr_engine", "paddle_ocr_engine", "paddle_worker", "ocr_service", "ocr_workers", "ocr_logic", "pdf_text",
                  "smart_pause", "smart_pause_geometry", "narrator", "narrator_service", "narrator_highlight",
                  "page_text_service", "page_edits", "backend"):
@@ -105,9 +105,13 @@ def system_info(report):
 def local_tests(report):
     report.progress("Regression tests    |    local logic, PDF, fixtures and simulated audio")
     loader = unittest.TestLoader()
-    from ocr01 import test_regression, test_diagnostics
-    for mod in (test_regression, test_diagnostics):
-        loader.loadTestsFromModule(mod).run(Results(report))
+    from ocr01 import test_regression, test_diagnostics, test_ocr03
+    def run_group(module):
+        suite = loader.loadTestsFromModule(module)
+        suite.run(Results(report, group=module.__name__, total=suite.countTestCases()))
+
+    for mod in (test_regression, test_diagnostics, test_ocr03):
+        run_group(mod)
     # Also run targeted checks that ship in the reviewed project, when present.
     for name, classes in [
             ("test_highlight_ocr_lines", [("OCRLineTests", "MOCK OCR"), ("SavedEditRecoveryTests", "MOCK OCR")]),
@@ -126,7 +130,7 @@ def local_tests(report):
             report.add("ERROR", "PROJECT", name, problem(exc))
     report.progress("OCR-02A    |    real processes and PDF files, simulated Paddle model")
     from ocr01 import test_persistent
-    loader.loadTestsFromModule(test_persistent).run(Results(report))
+    run_group(test_persistent)
     report.save()
 
 
@@ -177,7 +181,10 @@ def benchmark(report, folder):
             title = f"{engine}/{lang}"
             try:
                 if engine == "paddle":
+                    report.progress(title+"   Checking and staging installed local models")
+                    staged = time.perf_counter()
                     reason = prepare_paddle(lang, cache, report)
+                    report.line(f"  Local staging {(time.perf_counter()-staged)*1000:.1f} ms, excluded from cold start")
                 else:
                     missing = set(lang.split("+"))-codes
                     reason = ("Missing local traineddata: " + ",".join(sorted(missing))) if missing else ""
@@ -223,7 +230,7 @@ def benchmark(report, folder):
 
 
 def main():
-    name = "OCR02A_"+time.strftime("%Y%m%d_%H%M%S")+f"_{os.getpid()}.txt"
+    name = "OCR03_"+time.strftime("%Y%m%d_%H%M%S")+f"_{os.getpid()}.txt"
     for folder in (ROOT/"OCR01_Reports", Path(tempfile.gettempdir())/"Heshmat_OCR01"):
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -233,7 +240,7 @@ def main():
             continue
     else:
         raise OSError("No writable report folder, including TEMP")
-    print("Heshmat OCR-02A  |  report:", report.path)
+    print("Heshmat OCR-03  |  report:", report.path)
     try:
         if not (ROOT/"ocr_service.py").is_file() or not (ROOT/"main.py").is_file():
             raise FileNotFoundError("Place RUN_OCR_01.bat and ocr01 together beside Heshmat main.py.")

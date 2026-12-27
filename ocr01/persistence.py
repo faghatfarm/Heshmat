@@ -6,6 +6,7 @@ import time
 
 import ocr_logic as logic
 from ocr01.fixtures import NAMES
+from ocr01.startup import log_startup
 from ocr01.resources import Meter, MIB, PERIOD, psutil
 
 
@@ -80,6 +81,7 @@ def _one(ocr, row, background, label, report):
             raise RuntimeError(status["error"])
     pending = (lambda: ocr.background_status()["active"]) if background else ocr.is_busy
     while pending():
+        report.heartbeat(label, started)
         meter.sample()
         if time.perf_counter() - started > 510:
             ocr.shutdown()
@@ -122,6 +124,7 @@ def run_series(ocr, rows, background_refs, cold_ms, report):
     report.progress(title+"   INDEPENDENT REQUESTS / full inference, cache reads excluded")
     report.line(f"  cold current PID {start['pid']} | model init {start['init_ms']:.1f} ms"
                 f" | request {cold_ms:.1f} ms | idle worker RSS {_memory(cold_idle)}")
+    log_startup(report, ocr.paddle_cache_dir, start["pid"])
     _compare(ocr, first, report, title+" cold current")
     series = [first, first] + [r for r in rows if r["page"] != first["page"]] + [first]
     times, repeated_idle = [], []
@@ -129,6 +132,7 @@ def run_series(ocr, rows, background_refs, cold_ms, report):
         repeat = row["page"] == first["page"]
         label = f"{title} current #{index+1} {NAMES[row['page']]} " + ("repeat" if repeat else "uncached")
         elapsed, idle = _one(ocr, row, False, label, report)
+        report.bar("Independent page requests", index, len(series))
         if repeat:
             times.append(elapsed)
             if idle is not None:
@@ -147,6 +151,15 @@ def run_series(ocr, rows, background_refs, cold_ms, report):
     else:
         report.add("SKIP", "REAL OCR 02A", title+" idle memory", "Worker RSS unavailable")
     report.line("  Manual counters "+str(manual))
+    if psutil and manual["pid"]:
+        report.progress("Idle worker    |    sampling CPU and memory for 2 seconds")
+        try:
+            proc = psutil.Process(manual["pid"])
+            cpu = proc.cpu_percent(interval=2.0)
+            report.summary.append(f"{title} idle CPU {cpu:.1f}% of one core over 2 s"
+                                  f" | RSS {proc.memory_info().rss/MIB:.1f} MiB")
+        except psutil.Error as exc:
+            report.add("ERROR", "REAL OCR 03", title+" idle worker sample", str(exc))
     pids = {manual["pid"]}
     try:
         if background_refs:
@@ -157,7 +170,9 @@ def run_series(ocr, rows, background_refs, cold_ms, report):
                 ms, _ = _one(ocr, row, True, label, report)
                 pids.add(worker.stats()["pid"])
                 bg.append(ms)
+                report.bar("Background requests", index, len(background_refs))
             end = worker.stats()
+            log_startup(report, ocr.paddle_cache_dir, end["pid"])
             report.line("  Cumulative counters "+str(end))
             report.check(end["loads"]-manual["loads"] == 1 and end["starts"]-manual["starts"] == 1
                          and end["reuses"]-manual["reuses"] == len(bg)-1,

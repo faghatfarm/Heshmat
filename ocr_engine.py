@@ -216,7 +216,7 @@ def _enhance_png_for_ocr(png_bytes: bytes) -> bytes:
         return png_bytes
 
 
-def remove_horizontal_underlines_png(png_bytes: bytes) -> tuple[bytes, dict]:
+def remove_horizontal_underlines_png(png_bytes: bytes, *, rule_fraction: float = .014) -> tuple[bytes, dict]:
     """Remove long, thin horizontal rules (especially text underlines) for OCR.
 
     Underlined scan text can merge with the baseline and be rejected by text
@@ -264,12 +264,15 @@ def remove_horizontal_underlines_png(png_bytes: bytes) -> tuple[bytes, dict]:
                                cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1))
         horizontal = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+        del binary
         count, labels, stats, _centroids = cv2.connectedComponentsWithStats(
             horizontal, connectivity=8
         )
-        min_width = max(32, int(round(width * 0.014)))
+        min_width = max(32, int(round(width * rule_fraction)))
         max_height = max(3, int(round(height * 0.0025)))
-        mask = np.zeros((height, width), dtype=np.uint8)
+        # Reuse the now-dead uint8 work buffer instead of another full page.
+        mask = horizontal
+        mask.fill(0)
         kept = 0
         for component in range(1, count):
             x, y, box_width, box_height, area = map(int, stats[component])
@@ -279,9 +282,12 @@ def remove_horizontal_underlines_png(png_bytes: bytes) -> tuple[bytes, dict]:
             # of page width (often one word or one paragraph line).
             if (box_width >= min_width and box_height <= max_height and
                     aspect >= 8.0 and area >= min_width):
-                mask[labels == component] = 255
+                # Limit the comparison to this component's bounding rectangle.
+                region = (slice(y, y + box_height), slice(x, x + box_width))
+                mask[region][labels[region] == component] = 255
                 kept += 1
 
+        del labels, stats, _centroids
         if kept == 0:
             info.update({"available": True, "min_segment_width": min_width,
                          "status": "no_horizontal_underlines_found"})
@@ -307,6 +313,82 @@ def remove_horizontal_underlines_png(png_bytes: bytes) -> tuple[bytes, dict]:
         return png_bytes, info
 
 
+def _print_rows(png_bytes: bytes):
+    """Ink bounds on clean grayscale pages. None means unknown, [] means uniform.
+
+    Use only to corroborate OCR layout, never to crop the recognition input.
+    Any noise, skew or split glyphs can veto the layout shortcut.
+    """
+    try:
+        from io import BytesIO
+        from PIL import Image
+        import numpy as np
+        with Image.open(BytesIO(png_bytes)) as image:
+            if image.mode != "L":
+                return None
+            low, high = image.getextrema()
+            if high == low:
+                return []
+            if high < 250 or low > 100:
+                return None
+            gray = np.asarray(image)
+        ink = gray != high
+        edges = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=1), False]))
+        if len(edges) > 400:
+            return None
+        rows = []
+        for top, end in edges.reshape(-1, 2):
+            cols = np.flatnonzero(ink[top:end].any(axis=0))
+            if top == 0 or end == gray.shape[0] or not cols.size:
+                return None
+            if rows and top - rows[-1][3] <= 5:  # detached dots / diacritics
+                x, y, right, _ = rows.pop()
+                rows.append((min(x, cols[0]), y, max(right, cols[-1]), end))
+            else:
+                rows.append((cols[0], top, cols[-1], end))
+        return rows or None
+    except Exception:
+        return None
+
+
+def _regular_wraps(boxes):
+    """Find ordinary line steps next to a much larger, visible paragraph gap."""
+    import statistics
+    if len(boxes) < 5:
+        return set()
+    height = statistics.median(b[3] - b[1] for b in boxes)
+    widths = [b[2] - b[0] for b in boxes]
+    width = statistics.median(widths)
+    if height <= 0 or width < 6 * height:
+        return set()
+    steps = [b[1] - a[1] for a, b in zip(boxes, boxes[1:])]
+    normal = statistics.median(steps)
+    if (normal < height * .9 or normal > height * 2 or min(steps) < .75 * normal
+            or max(steps) < 1.55 * normal):
+        return set()
+    return {i for i, step in enumerate(steps, 1)
+            if i < len(steps) and steps[i] >= 1.55 * normal
+            and abs(step - normal) <= .12 * normal
+            and min(widths[i-1:i+1]) >= width * .8
+            and abs(boxes[i][0] - boxes[i-1][0]) <= .2 * height
+            and all(.8 * height <= b[3] - b[1] <= 1.2 * height for b in boxes[i-1:i+1])}
+
+
+def _reconcile_paragraphs(text, rows):
+    """Keep ambiguous breaks, indents, short lines and actual paragraph gaps."""
+    if not rows or "\n\n" not in text:
+        return text
+    lines = re.split(r"\n+", text)
+    if len(lines) != len(rows):
+        return text
+    wraps = _regular_wraps(rows)
+    if not wraps:
+        return text
+    breaks = re.findall(r"\n+", text)
+    return lines[0] + "".join(("\n" if i in wraps else breaks[i-1]) + line
+                              for i, line in enumerate(lines[1:], 1))
+
+
 def _split_horizontal_bands(png_bytes: bytes, bands: int = 3, overlap: float = 0.06):
     """Yield overlapping full-width bands for pages with widely spaced text."""
     try:
@@ -323,7 +405,11 @@ def _split_horizontal_bands(png_bytes: bytes, bands: int = 3, overlap: float = 0
                 if bottom <= top:
                     continue
                 output = BytesIO()
-                image.crop((0, top, width, bottom)).save(output, format="PNG")
+                crop = image.crop((0, top, width, bottom))
+                low, high = crop.getextrema()
+                if low == high:
+                    continue  # Single-character PSM can hallucinate on empty strips.
+                crop.save(output, format="PNG")
                 yield output.getvalue()
     except Exception:
         return
@@ -358,7 +444,7 @@ def _recognize_sparse_bands(png_bytes: bytes, language: str, tesseract_cmd: str,
     """Recover isolated headings/paragraphs missed by whole-page layout analysis.
 
     This is a fallback only. Each overlapping horizontal band is processed as
-    sparse text (PSM 11) and single-line text (PSM 10); the stronger pass is
+    sparse text (PSM 11) and single-character mode (PSM 10); the stronger pass is
     retained for that band and duplicate overlap lines are removed.
     """
     recognized = []
@@ -398,7 +484,7 @@ def _run_tesseract_pass(png_bytes: bytes, language: str, tesseract_cmd: str,
         # PyMuPDF renders at a known DPI but PNGs do not consistently retain
         # that metadata. Tell Tesseract the actual source resolution.
         "-c", "user_defined_dpi=300",
-        "-c", "preserve_interword_spaces=1",
+        "-c", "preserve_interword_spaces=1" if language == "eng" else "preserve_interword_spaces=0",
     ]
     env = os.environ.copy()
     env["OMP_THREAD_LIMIT"] = "2"
@@ -428,8 +514,16 @@ def recognize_image_png(png_bytes: bytes, language: str, tesseract_cmd: str,
     text (PSM 11) and uniform-block (PSM 6) segmentation. Choose the strongest
     candidate rather than concatenating passes, which would duplicate words.
     """
+    return _recognize_print(png_bytes, language, tesseract_cmd, tessdata_dir, timeout,
+                            _print_rows(png_bytes))[0]
+
+
+def _recognize_print(png_bytes, language, tesseract_cmd, tessdata_dir, timeout, rows):
+    """Return text and whether independent layouts cover the same visible rows."""
     if language not in LANGUAGES:
         raise OCRError(f"Unsupported OCR language selection: {language}")
+    if rows == []:
+        return "", True
     first = _run_tesseract_pass(png_bytes, language, tesseract_cmd,
                                 tessdata_dir, psm=3, timeout=timeout)
 
@@ -439,11 +533,17 @@ def recognize_image_png(png_bytes: bytes, language: str, tesseract_cmd: str,
     # removing only thin horizontal rules, even if the first pass looks long
     # enough.  This matters for narration: a page can otherwise appear to have
     # readable text while its first underlined paragraph is entirely absent.
+    enhanced = _enhance_png_for_ocr(png_bytes)
+    # Enhancement widens glyph strokes. In particular connected Persian
+    # letters can look like short rules. Keep the unmodified pass available.
+    # On a noisy English scan retain the original sensitivity to thin rules.
+    # Broaden the minimum width only where ink rows can be isolated cleanly.
+    rule_fraction = (.03 if rows else .014) if language == "eng" else .06
     underline_free, underline_info = remove_horizontal_underlines_png(
-        _enhance_png_for_ocr(png_bytes)
+        enhanced, rule_fraction=rule_fraction
     )
+    candidates = [first]
     if underline_info.get("segments_removed", 0) > 0:
-        candidates = [first]
         for psm in (3, 11):
             try:
                 candidates.append(_run_tesseract_pass(
@@ -452,34 +552,53 @@ def recognize_image_png(png_bytes: bytes, language: str, tesseract_cmd: str,
                 ))
             except OCRError:
                 continue
-        best = max(candidates, key=ocr_text_score)
-        # Keep the strongest full-page reading.  The original and cleaned
-        # variants are not concatenated because that can duplicate a whole
-        # paragraph or disturb reading order.
-        return best
-
     if not _needs_ocr_retry(first):
-        return first
+        return _reconcile_paragraphs(max(candidates, key=ocr_text_score), rows), False
 
-    candidates = [first]
-    enhanced = _enhance_png_for_ocr(png_bytes)
-    # The alternate passes are only used when the first pass is sparse. They
-    # are intentionally bounded to two threads to avoid monopolizing the CPU.
-    for image_data, psm in (
-        (png_bytes, 11),       # sparse text against original pixels
-        (enhanced, 11),        # sparse text with contrast/polarity normalization
-        (png_bytes, 6),        # uniform-block layout against original pixels
-        (enhanced, 6),         # uniform-block layout with normalization
-    ):
+    # Avoid cropped partial lines if three independent layouts agree exactly
+    # on every clean row. No such shortcut on noisy pages or marked-up scans.
+    def lines(text):
+        return [v.strip() for v in text.splitlines() if v.strip()]
+
+    primary = lines(first)
+    originals = [primary]
+    layouts = ((png_bytes, 11), (png_bytes, 6), (enhanced, 11), (enhanced, 6))
+    for idx, (image_data, psm) in enumerate(layouts):
         try:
-            candidates.append(_run_tesseract_pass(
-                image_data, language, tesseract_cmd, tessdata_dir,
-                psm=psm, timeout=timeout,
-            ))
+            candidate = _run_tesseract_pass(
+                image_data, language, tesseract_cmd, tessdata_dir, psm=psm, timeout=timeout)
         except OCRError:
-            # A failed fallback must not discard a successful first pass.
             continue
-    return max(candidates, key=ocr_text_score)
+        candidates.append(candidate)
+        if idx < 2:
+            originals.append(lines(candidate))
+        if (len(originals) == 3 and rows and len(primary) == len(rows)
+                and not underline_info.get("segments_removed")
+                and all(row == primary for row in originals)
+                and all(len(re.findall(r"\w+", line)) >= 3 for line in primary)):
+            return _reconcile_paragraphs(first, rows), True
+
+    best = max(candidates, key=ocr_text_score)
+    # A spurious space earns an extra token. Prefer corroborated readings
+    # only if they have comparable coverage, preserving genuine extra lines.
+    from collections import Counter
+    def signature(value):
+        return tuple(re.findall(r"\w+", value))
+
+    votes = Counter(map(signature, candidates))
+    agreed = [value for value in candidates if value and votes[signature(value)] >= 2]
+    if agreed:
+        consensus = max(agreed, key=ocr_text_score)
+        if (ocr_text_score(consensus) >= .95 * ocr_text_score(best)
+                and len(lines(consensus)) >= len(lines(best))):
+            best = consensus
+    # PSM 11 drops terminal punctuation. When token content agrees, prefer
+    # a full-page pass that actually recognized those sentence endings.
+    tokens = signature(best)
+    if tokens:
+        same = [value for value in candidates if signature(value) == tokens]
+        best = max([best, *same], key=lambda s: len(re.findall(r"[.!?؟](?=\s|$)", s)))
+    return _reconcile_paragraphs(best, rows), False
 
 
 def recognize_pdf_page(page, language: str, tesseract_cmd: str,
@@ -493,10 +612,15 @@ def recognize_pdf_page(page, language: str, tesseract_cmd: str,
     """
     image_bytes = render_page_png(page, dpi=dpi)
     rect = page.rect
-    full_text = recognize_image_png(image_bytes, language, tesseract_cmd, tessdata_dir)
-    if not _needs_ocr_retry(full_text):
+    rows = _print_rows(image_bytes)
+    full_text, covered = _recognize_print(image_bytes, language, tesseract_cmd, tessdata_dir, 180, rows)
+    if not _needs_ocr_retry(full_text) or (covered and float(rect.width) < float(rect.height) * 1.2):
         return full_text
-
+    if rows == []:
+        return ""
+    # A strip boundary can cut a short page through the last line. Repeating
+    # that partial line with spelling errors makes a length score look better.
+    # Require additional evidence of new content for a band result to win.
     # Covers and pages with separate text blocks can confuse automatic page
     # layout. OCR overlapping horizontal bands so an isolated lower/upper
     # heading cannot be lost just because the full-page layout pass missed it.
@@ -508,7 +632,10 @@ def recognize_pdf_page(page, language: str, tesseract_cmd: str,
             tessdata_dir, timeout=120)
         if ocr_text_score(normalized_band_text) > ocr_text_score(band_text) * 1.03:
             band_text = normalized_band_text
-    if ocr_text_score(band_text) > ocr_text_score(full_text) * 1.05:
+    old_lines = len([line for line in full_text.splitlines() if line.strip()])
+    new_lines = len([line for line in band_text.splitlines() if line.strip()])
+    overcount = rows and old_lines == len(rows) and new_lines > len(rows)
+    if not overcount and ocr_text_score(band_text) > ocr_text_score(full_text) * 1.05:
         full_text = band_text
     if (float(rect.width) < float(rect.height) * 1.2 or
             not _needs_ocr_retry(full_text)):

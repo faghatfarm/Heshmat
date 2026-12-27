@@ -345,3 +345,95 @@ class MockRecovery(unittest.TestCase):
              patch.object(engine, "_enhance_png_for_ocr", return_value=b""):
             self.assertEqual(engine.recognize_image_png(b"", "eng", "", ""), "Short title")
             self.assertGreater(call.call_count, 1)
+
+
+class AdaptiveRecovery(unittest.TestCase):
+    """Real pixel checks. Synthetic box metadata, no model inference."""
+    kind = "FIXTURE"
+
+    @staticmethod
+    def image(mark=None):
+        from io import BytesIO
+        from PIL import Image, ImageDraw
+        image = Image.new("L", (500, 900), 255)
+        draw = ImageDraw.Draw(image)
+        blocks = []
+        for y in (70, 110, 150, 320, 360):
+            draw.rectangle((30, y, 412, y+18), fill=0)
+            blocks.append(dict(text="A complete line of body text for the sample page.",
+                               confidence=.996, box=(27, y-3, 416, y+22)))
+        if mark:
+            image.putpixel(mark, 254)
+        buf = BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue(), blocks
+
+    def covered(self, data, blocks, strategy="top_to_bottom"):
+        return paddle._covered_paragraph_gap(
+            data, blocks, {"layout_strategy": strategy}, 5)
+
+    def test_isolated_bands_with_verified_blank_gap(self):
+        self.assertTrue(self.covered(*self.image()))
+
+    def test_faint_ink_in_gap_or_margins_preserves_recovery(self):
+        for mark in [(70, 225), (0, 0), (499, 899), (490, 114)]:
+            with self.subTest(mark=mark):
+                self.assertFalse(self.covered(*self.image(mark)))
+
+    def test_uncertain_geometry_or_confidence_preserves_recovery(self):
+        data, blocks = self.image()
+        self.assertFalse(self.covered(data, blocks, "two_columns"))
+        self.assertFalse(self.covered(data, blocks[:-1]))
+        self.assertFalse(self.covered(b"unreadable", blocks))
+        for change in (dict(confidence=None), dict(confidence=.8), dict(confidence=float("nan")),
+                       dict(text="یک نمونه"), dict(box=None), dict(box=(28, 60, 410, 92))):
+            with self.subTest(change=change):
+                self.assertFalse(self.covered(data, [dict(blocks[0], **change), *blocks[1:]]))
+
+    def test_omit_only_uniform_light_crops_and_keep_original_offsets(self):
+        from io import BytesIO
+        from PIL import Image
+        def tiles(mark, level=255):
+            img = Image.new("L", (510, 940), level)
+            if mark:
+                img.putpixel(mark, level-1)
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            return (paddle._make_recovery_tiles(buf.getvalue()),
+                    paddle._make_recovery_tiles(buf.getvalue(), omit_blank=True))
+        before, after = tiles(None)
+        self.assertEqual(len(before), 2)
+        self.assertEqual(after, [])
+        for mark, keep in [((0, 5), [0]), ((505, 910), [1]), ((215, 475), [0, 1])]:
+            before, after = tiles(mark)
+            self.assertEqual(after, [before[i] for i in keep])
+        self.assertEqual(len(tiles(None, 180)[1]), 2)
+
+
+class AdaptiveRouting(unittest.TestCase):
+    """Simulated primary predictions to verify fallback routing."""
+    kind = "MOCK OCR"
+
+    def test_only_a_gap_can_use_the_paragraph_shortcut(self):
+        data, blocks = AdaptiveRecovery.image()
+        for case in ("gap", "underline", "dark", "missing_top", "persian", "mixed",
+                     "short", "failed", "preprocessing_fallback", "low_score"):
+            with self.subTest(case=case):
+                prep = dict(dark_background_inverted=case=="dark", preprocess_seconds=0,
+                            preprocess_status=("fallback_original" if case=="preprocessing_fallback"
+                                               else "no_horizontal_underlines_found"),
+                            underline_segments_removed=int(case=="underline"))
+                lang = {"persian":"fas", "mixed":"fas+eng"}.get(case, "eng")
+                rows = blocks[:3] if case=="short" else blocks
+                if case=="missing_top":
+                    rows = [dict(b, box=(27, y, 416, y+25)) for b,y in zip(blocks,[230,270,310,500,540])]
+                if case=="low_score":
+                    rows = [dict(b, text="word") for b in rows]
+                with patch.object(paddle, "prepare_paddle_fast_input", return_value=(data, prep)), \
+                     patch.object(paddle, "_run_predict", side_effect=RuntimeError("test") if case=="failed" else None), \
+                     patch.object(paddle, "_paddle_result_blocks", return_value=rows), \
+                     patch.object(paddle, "_find_ink_content_bounds", return_value=(0, 0, 500, 900)), \
+                     patch.object(paddle, "_make_recovery_tiles", return_value=[]) as recovery:
+                    _, diag = paddle.recognize_image_png_detailed(data, object(), lang)
+                self.assertEqual(recovery.called, case!="gap")
+                self.assertEqual(diag["verified_paragraph_gap"], case=="gap")

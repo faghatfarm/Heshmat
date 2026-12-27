@@ -20,6 +20,7 @@
       <div class="themegroup" id="ptZoomLevels" role="group" aria-label="Magnifier zoom level" hidden>
         <button type="button" data-zoom="150">150%</button><button type="button" class="sel" data-zoom="200">200%</button><button type="button" data-zoom="250">250%</button><button type="button" data-zoom="300">300%</button>
       </div>
+      <button type="button" class="btn" id="ptFind" aria-expanded="false" aria-controls="ptSearch" title="Find in page text (Ctrl+F)">Find</button>
       <button type="button" class="btn pt-icon" id="ptMagnifier" title="Magnifier" aria-label="Magnifier" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg>
       </button>
@@ -40,7 +41,17 @@
       <div class="pt-hint" id="ptHint" hidden></div>
     </div>
     <div class="pt-textpane">
-      <textarea id="ptText" readonly spellcheck="false" aria-label="Page text"></textarea>
+      <div id="ptSearch" role="search" aria-label="Find in page text" hidden>
+        <input id="ptQuery" aria-label="Find text" placeholder="Find in text" autocomplete="off" spellcheck="false" dir="auto">
+        <span id="ptHits" role="status" aria-live="polite"></span>
+        <button class="btn" id="ptUp" title="Previous (Shift+Enter)" aria-label="Previous match">↑</button>
+        <button class="btn" id="ptDown" title="Next (Enter)" aria-label="Next match">↓</button>
+        <button class="btn" id="ptDismiss" title="Close (Esc)" aria-label="Close Find">×</button>
+      </div>
+      <div class="pt-editor">
+        <div id="ptMatches" aria-hidden="true" hidden></div>
+        <textarea id="ptText" readonly spellcheck="false" aria-label="Page text"></textarea>
+      </div>
     </div>
   </div>
 

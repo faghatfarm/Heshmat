@@ -99,6 +99,7 @@ def serve(conn, config, factory, scratch):
     """Spawn target. Only this process imports the native runtime."""
     threading.Thread(target=_exit_with_parent, args=(scratch,), daemon=True).start()
     try:
+        workers.configure_image_threads()
         if config.background:
             workers._set_current_process_low_priority()
         start = time.perf_counter()
@@ -222,7 +223,8 @@ class PaddleWorker:
                 self._conn.send(None)
             except (OSError, EOFError):
                 pass
-            proc.join(.8)
+            # Allow native libraries to unwind on normal exit only.
+            proc.join(2.5)
         if proc.is_alive():
             self._counts["forced"] += 1
             proc.terminate()

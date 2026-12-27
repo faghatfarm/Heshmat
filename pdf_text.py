@@ -399,6 +399,94 @@ def _line_is_garbled_margin_text(text, bbox, page_height):
     in_margin = (top <= height * 0.12) or (bottom >= height * 0.93)
     return in_margin and _line_looks_garbled(text)
 
+def _native_columns(blocks, width):
+    """Split a shared MuPDF block only across a sustained, empty gutter.
+
+    Some PDFs paint both columns in alternating order *inside* a single
+    text block. Block-level sorting cannot disambiguate the resulting rows.
+    Require paired lines with a real horizontal separation and keep any
+    spanning heading/footer outside the column region.
+    """
+    lines = [line for _, group in blocks for line in group]
+    if len(lines) < 6:
+        return None
+    left, right, center = [], [], []
+    for line in lines:
+        x0, y0, x1, y1 = line["bbox"]
+        if x1 <= x0 or y1 <= y0:
+            return None
+        if x1 <= width * .49:
+            left.append(line)
+        elif x0 >= width * .51:
+            right.append(line)
+        else:
+            center.append(line)
+    if min(len(left), len(right)) < 3:
+        return None
+
+    def body(side):
+        return sorted((line for line in side
+                       if line["bbox"][2] - line["bbox"][0] >= width * .16
+                       and len(line["text"].split()) >= 3), key=lambda r: r["bbox"][1])
+
+    # Sweep rather than comparing every pair of lines on dense pages.
+    a, b = body(left), body(right)
+    i = j = 0
+    pairs = []
+    while i < len(a) and j < len(b):
+        x, y = a[i]["bbox"], b[j]["bbox"]
+        overlap = min(x[3], y[3]) - max(x[1], y[1])
+        if overlap >= .5 * min(x[3]-x[1], y[3]-y[1]) and y[0]-x[2] >= .05 * width:
+            pairs.append((x, y))
+            i += 1
+            j += 1
+        elif x[3] < y[3]:
+            i += 1
+        else:
+            j += 1
+    if len(pairs) < 3 or len(pairs) * 2 < min(len(a), len(b)):
+        return None
+    top = min(box[1] for box in pairs[0])
+    bottom = max(box[3] for box in pairs[-1])
+    if any(line["bbox"][3] > top and line["bbox"][1] < bottom for line in center):
+        return None
+    # Include uneven column tails and leading lines until a spanning
+    # heading, footer or a wide vertical gap. Do not mix in margin folios.
+    header = max((r["bbox"][3] for r in center if r["bbox"][3] <= top), default=0)
+    footer = min((r["bbox"][1] for r in center if r["bbox"][1] >= bottom), default=float("inf"))
+    for line in sorted(a + b, key=lambda r: r["bbox"][1], reverse=True):
+        _, y, _, end = line["bbox"]
+        if header <= y < top and top-end < 2 * (end-y):
+            top = y
+    for line in sorted(a + b, key=lambda r: r["bbox"][1]):
+        _, y, _, end = line["bbox"]
+        if bottom < end <= footer and y-bottom < 2 * (end-y):
+            bottom = end
+    # Leave existing block ordering alone when there is no shared block.
+    if not any(any(r["bbox"][2] <= width * .49 for r in group)
+               and any(r["bbox"][0] >= width * .51 for r in group)
+               for _, group in blocks):
+        return None
+    rtl = sum(_sp_line_is_rtl(line["text"]) for line in a + b) > (len(a) + len(b)) / 2
+    lanes = [[], [], [], []]
+    for _, group in blocks:
+        buckets = [[], [], [], []]
+        for line in group:
+            x0, y0, x1, y1 = line["bbox"]
+            lane = 0 if y1 <= top else 3 if y0 >= bottom else 1 if x1 <= width * .49 else 2
+            buckets[lane].append(line)
+        for lane, items in zip(lanes, buckets):
+            if items:
+                items.sort(key=lambda r: r["bbox"][1])
+                rects = [r["bbox"] for r in items]
+                box = (min(r[0] for r in rects), min(r[1] for r in rects),
+                       max(r[2] for r in rects), max(r[3] for r in rects))
+                lane.append((box, items))
+    if rtl:
+        lanes[1], lanes[2] = lanes[2], lanes[1]
+    return [entry for lane in lanes for entry in sorted(lane, key=lambda e: (e[0][1], e[0][0]))]
+
+
 def _block_page_text(page, unrotated=False, page_words=None):
     """Extract native PDF text while preserving visual paragraph/heading layout.
 
@@ -497,7 +585,8 @@ def _block_page_text(page, unrotated=False, page_words=None):
         paragraph_gap_threshold = max(2.5, median_line_height * 0.58)
 
         blocks = []
-        for bbox, lines in structured_blocks:
+        columns = _native_columns(structured_blocks, page_width)
+        for bbox, lines in columns or structured_blocks:
             parts = []
             previous_line = None
             previous_was_heading = False
@@ -541,6 +630,8 @@ def _block_page_text(page, unrotated=False, page_words=None):
                 continue
             x0, y0, x1, y1 = bbox
             blocks.append((float(y0), float(x0), float(y1), float(x1), value))
+        if columns:
+            return "\n\n".join(b[4] for b in blocks).strip()
     else:
         # Compatibility fallback for lightweight/mock pages and older PyMuPDF
         # builds without dict output. Preserve any newlines rather than erasing
